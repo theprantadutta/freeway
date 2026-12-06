@@ -82,6 +82,7 @@ public static class EmailTemplates
   Nothing ran through the gateway in this period. You are seeing this email so you know the
   reporting job itself is still alive.
 </p>");
+            sb.Append(ClaudeCreditBlock(r));
             sb.Append(CreditBlock(r.Credit));
             sb.Append(FootClose(r));
             return sb.ToString();
@@ -190,6 +191,7 @@ public static class EmailTemplates
                 sb.Append($"<p style='margin:8px 0 0;color:{Subtle};font-size:12px'>and {r.Models.Count - 15} more</p>");
         }
 
+        sb.Append(ClaudeCreditBlock(r));
         sb.Append(LocalClaudeBlock(r));
         sb.Append(CostProvenanceBlock(r));
         sb.Append(CreditBlock(r.Credit));
@@ -229,6 +231,41 @@ public static class EmailTemplates
   <tr><td style='padding:14px 16px;background:{Surface};border:1px solid {Line};border-left:3px solid #059669;border-radius:8px'>
     {body}
     {status}
+  </td></tr>
+</table>";
+    }
+
+    /// <summary>
+    /// The Claude API credit as Freeway counts it. The provider will not report the real
+    /// balance, so this is the weekly prompt to compare it with the billing page.
+    /// </summary>
+    private static string ClaudeCreditBlock(WeeklyUsageReport r)
+    {
+        if (r.ClaudeCredit is not { } c) return "";
+
+        var headline = c.BalanceSet && c.LeftUsd is { } left
+            ? $"{Money(left)} left"
+            : $"{Money(c.CycleUsedUsd)} of {Money(c.CycleGrantUsd)} used this cycle";
+
+        var detail = c.BalanceSet
+            ? $"Stops at {Money(c.FloorUsd)}" +
+              (c.DaysToFloor is { } d ? $", about {d:0} days away at this week's pace" : "") +
+              $". Balance entered as {Money(c.ReadingUsd ?? 0)} on {c.ReadingAsOf:d MMM yyyy}."
+            : "No real balance entered yet, so the credit stops at a share of this month's grant.";
+
+        var links = $"<a href='{E(c.BillingUrl)}' style='color:{Ink}'>Billing page</a>" +
+                    (c.DashboardUrl is null ? "" : $" &middot; <a href='{E(c.DashboardUrl)}' style='color:{Ink}'>Enter the balance</a>");
+
+        return $@"
+{SectionTitle("Claude API credit")}
+<table role='presentation' width='100%' cellpadding='0' cellspacing='0'>
+  <tr><td style='padding:14px 16px;background:{Surface};border:1px solid {Line};border-left:3px solid #db2777;border-radius:8px'>
+    <div style='font-size:13px;color:{Muted}'>{Money(c.WeekSpendUsd)} spent this week</div>
+    <div style='margin-top:4px;font-size:20px;font-weight:600;color:{Ink}'>{headline}</div>
+    <div style='margin-top:2px;font-size:12px;color:{Subtle}'>{E(detail)}</div>
+    <div style='margin-top:8px;font-size:12px;color:{Subtle}'>
+      Freeway counts this itself. If the billing page shows a different balance, enter that one. {links}
+    </div>
   </td></tr>
 </table>";
     }
@@ -284,6 +321,8 @@ public static class EmailTemplates
             sb.AppendLine();
             sb.AppendLine($"All time cost : {Money(r.AllTime.CostUsd)}");
             sb.AppendLine($"Projects      : {r.ActiveProjects} active of {r.TotalProjects}");
+            sb.AppendLine();
+            AppendClaudeCreditText(sb, r);
             AppendCreditText(sb, r.Credit);
             return sb.ToString();
         }
@@ -336,6 +375,8 @@ public static class EmailTemplates
                 sb.AppendLine($"  {m.ModelId,-40} {Num(m.Requests),7} req  {Money(m.CostUsd),12}");
             sb.AppendLine();
         }
+
+        AppendClaudeCreditText(sb, r);
 
         if (r.LocalClaudeStatus is not null || r.LocalClaudeRequests > 0)
         {
@@ -546,6 +587,26 @@ public static class EmailTemplates
     {expiryLine}
   </td></tr>
 </table>";
+    }
+
+    private static void AppendClaudeCreditText(StringBuilder sb, WeeklyUsageReport r)
+    {
+        if (r.ClaudeCredit is not { } cc) return;
+
+        sb.AppendLine("CLAUDE API CREDIT");
+        sb.AppendLine($"  {Money(cc.WeekSpendUsd)} spent this week");
+        if (cc.BalanceSet && cc.LeftUsd is { } left)
+        {
+            sb.AppendLine($"  {Money(left)} left, stops at {Money(cc.FloorUsd)}" +
+                          (cc.DaysToFloor is { } d ? $" (about {d:0} days at this week's pace)" : ""));
+            sb.AppendLine($"  Balance entered as {Money(cc.ReadingUsd ?? 0)} on {cc.ReadingAsOf:d MMM yyyy}");
+        }
+        else
+        {
+            sb.AppendLine($"  {Money(cc.CycleUsedUsd)} of {Money(cc.CycleGrantUsd)} used this cycle (no real balance entered)");
+        }
+        sb.AppendLine($"  Compare with {cc.BillingUrl}" + (cc.DashboardUrl is null ? "" : $" and enter it at {cc.DashboardUrl}"));
+        sb.AppendLine();
     }
 
     private static void AppendCreditText(StringBuilder sb, OpenRouterCredit? credit)

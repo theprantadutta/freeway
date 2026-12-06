@@ -19,17 +19,20 @@ public class UsageReportBuilder : IUsageReportBuilder
     private readonly AppDbContext _context;
     private readonly IOpenRouterService _openRouterService;
     private readonly ILocalClaudeService _localClaude;
+    private readonly IAnthropicCreditService _claudeCredit;
     private readonly ILogger<UsageReportBuilder> _logger;
 
     public UsageReportBuilder(
         AppDbContext context,
         IOpenRouterService openRouterService,
         ILocalClaudeService localClaude,
+        IAnthropicCreditService claudeCredit,
         ILogger<UsageReportBuilder> logger)
     {
         _context = context;
         _openRouterService = openRouterService;
         _localClaude = localClaude;
+        _claudeCredit = claudeCredit;
         _logger = logger;
     }
 
@@ -64,6 +67,7 @@ public class UsageReportBuilder : IUsageReportBuilder
                 ModelTier = u.ModelTier,
                 CostSource = u.CostSource,
                 AvoidedCostUsd = u.AvoidedCostUsd,
+                CreditCostUsd = u.CreditCostUsd,
                 InputTokens = u.InputTokens,
                 OutputTokens = u.OutputTokens,
                 CostUsd = u.CostUsd,
@@ -135,6 +139,40 @@ public class UsageReportBuilder : IUsageReportBuilder
             })
             .OrderByDescending(t => t.CostUsd)
             .ToList();
+
+        if (_claudeCredit.IsConfigured)
+        {
+            try
+            {
+                var status = await _claudeCredit.RefreshAsync(cancellationToken);
+                var weekSpend = weekLogs.Sum(l => l.CreditCostUsd ?? 0m);
+                var line = new ClaudeCreditLine
+                {
+                    Summary = status.Describe(),
+                    WeekSpendUsd = Math.Round(weekSpend, 2),
+                    CycleUsedUsd = Math.Round(status.UsedUsd, 2),
+                    CycleGrantUsd = status.Grant?.AmountUsd ?? 0m,
+                    BalanceSet = status.Balance is not null,
+                    LeftUsd = status.BalanceLeftUsd is { } left ? Math.Round(left, 2) : null,
+                    ReadingUsd = status.Balance?.AmountUsd,
+                    ReadingAsOf = status.Balance?.AsOf,
+                    FloorUsd = status.FloorUsd,
+                    DashboardUrl = Environment.GetEnvironmentVariable("DASHBOARD_URL") is { Length: > 0 } url
+                        ? url.TrimEnd('/') + "/credits"
+                        : null
+                };
+                var above = status.Balance is null ? 0m : status.SpendableBeforeStopUsd;
+                if (above > 0 && weekSpend > 0)
+                {
+                    line.DaysToFloor = Math.Round((double)(above / (weekSpend / 7m)), 0);
+                }
+                report.ClaudeCredit = line;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not read the Claude credit for the weekly report");
+            }
+        }
 
         try
         {
@@ -214,6 +252,7 @@ public class UsageReportBuilder : IUsageReportBuilder
         public string? ModelTier { get; set; }
         public string? CostSource { get; set; }
         public decimal? AvoidedCostUsd { get; set; }
+        public decimal? CreditCostUsd { get; set; }
         public int InputTokens { get; set; }
         public int OutputTokens { get; set; }
         public decimal CostUsd { get; set; }

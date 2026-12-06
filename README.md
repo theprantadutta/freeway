@@ -582,6 +582,7 @@ Environment variables (see `.env.example`):
 | `ADMIN_NOTIFICATION_EMAIL` | For email | Where reports and alerts are sent |
 | `WEEKLY_REPORT_ENABLED` | No | Turn the weekly report on/off (default: true) |
 | `WEEKLY_REPORT_CRON` | No | Cron in UTC (default: `0 3 * * 1`, Monday 03:00 UTC) |
+| `DASHBOARD_URL` | No | The dashboard's address, e.g. `https://freewayapp.example.com`. The weekly report links to its Credits page to re-enter the Claude credit balance |
 | `SPEND_ALERTS_ENABLED` | No | Turn alerts on/off (default: true) |
 | `SPEND_ALERT_CRON` | No | Cron in UTC (default: hourly) |
 | `ALERT_COOLDOWN_HOURS` | No | How long one alert stays quiet after firing (default: 12) |

@@ -87,6 +87,33 @@ public class OpenRouterCredit
     public DateTime? KeyExpiresAt { get; set; }
 }
 
+/// <summary>The Claude API credit in the weekly report.</summary>
+public class ClaudeCreditLine
+{
+    public string Summary { get; set; } = string.Empty;
+
+    /// <summary>Credit spent in the report's week.</summary>
+    public decimal WeekSpendUsd { get; set; }
+
+    /// <summary>Spent this cycle, and the cycle's grant.</summary>
+    public decimal CycleUsedUsd { get; set; }
+    public decimal CycleGrantUsd { get; set; }
+
+    /// <summary>Set once the real balance has been entered on the dashboard.</summary>
+    public bool BalanceSet { get; set; }
+    public decimal? LeftUsd { get; set; }
+    public decimal? ReadingUsd { get; set; }
+    public DateTime? ReadingAsOf { get; set; }
+    public decimal FloorUsd { get; set; }
+
+    /// <summary>Days until the floor at this week's pace; null without a balance or without spend.</summary>
+    public double? DaysToFloor { get; set; }
+
+    /// <summary>Where to read the real balance, and where to enter it.</summary>
+    public string BillingUrl { get; set; } = "https://platform.claude.com/settings/billing";
+    public string? DashboardUrl { get; set; }
+}
+
 public class WeeklyUsageReport
 {
     public DateTime PeriodStart { get; set; }
@@ -113,6 +140,9 @@ public class WeeklyUsageReport
         CostSources.Any(kv => kv.Key is "legacy" or "unknown" or "estimated" or "backfilled");
 
     public OpenRouterCredit? Credit { get; set; }
+
+    /// <summary>The Claude API credit as Freeway counts it, so the owner can compare it with the billing page weekly.</summary>
+    public ClaudeCreditLine? ClaudeCredit { get; set; }
 
     /// <summary>Requests served out of the local Claude subscription, at no charge.</summary>
     public int LocalClaudeRequests { get; set; }
