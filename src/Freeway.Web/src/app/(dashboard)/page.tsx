@@ -126,6 +126,11 @@ function Kpis({ o }: { o?: Overview }) {
   const p = o?.previous_window;
   const series = o?.series ?? [];
   const c = credit.data;
+  // Once the real balance is entered, show that rather than this cycle's grant.
+  const b = c?.balance;
+  const start = b?.set ? Number(b.reading_usd ?? 0) + Number(b.renewals_since_usd) : 0;
+  const leftUsd = b?.set ? Number(b.left_usd ?? 0) : (c?.remaining_usd ?? 0);
+  const usedPct = b?.set ? (start > 0 ? Math.min(100, Math.max(0, (1 - leftUsd / start) * 100)) : 0) : (c?.used_percent ?? 0);
 
   const cells = [
     {
@@ -173,7 +178,13 @@ function Kpis({ o }: { o?: Overview }) {
           <div>
             <p className="text-base font-semibold text-text-2">Claude credit</p>
             <p className="mt-1 text-sm text-text-3">
-              {c?.grant ? `Resets in ${Math.ceil(c.days_left)} days` : c?.configured === false ? "Not set up" : " "}
+              {c?.balance?.set
+                ? `Stops at ${cents(c.balance.floor_usd)}${c.balance.days_to_floor != null ? ` · ~${Math.round(c.balance.days_to_floor)} days` : ""}`
+                : c?.grant
+                  ? `Resets in ${Math.ceil(c.days_left)} days`
+                  : c?.configured === false
+                    ? "Not set up"
+                    : " "}
             </p>
           </div>
           <Link href="/credits" className="text-sm font-semibold text-text-2 underline-offset-4 hover:text-text hover:underline">
@@ -181,17 +192,19 @@ function Kpis({ o }: { o?: Overview }) {
           </Link>
         </div>
         <div className="mt-4 flex items-center gap-4">
-          <Ring value={c?.used_percent ?? 0} label="Claude credit used" size={84} stroke={8} warnAt={80} badAt={95}>
+          <Ring value={usedPct} label="Claude credit used" size={84} stroke={8} warnAt={80} badAt={95}>
             <span>
-              <span className="num block text-lg font-extrabold text-text">{c ? `${Math.round(c.used_percent)}%` : "–"}</span>
+              <span className="num block text-lg font-extrabold text-text">{c ? `${Math.round(usedPct)}%` : "–"}</span>
               <span className="block text-2xs text-text-3">used</span>
             </span>
           </Ring>
           <div className="min-w-0">
             <p className="num text-2xl font-extrabold text-text">
-              {c ? <AnimatedNumber value={c.remaining_usd} format={cents} /> : <Pulse className="h-7 w-20" />}
+              {c ? <AnimatedNumber value={leftUsd} format={cents} /> : <Pulse className="h-7 w-20" />}
             </p>
-            <p className="text-sm text-text-3">left of {c?.grant ? cents(c.grant.amount_usd) : "the grant"}</p>
+            <p className="text-sm text-text-3">
+              {c?.balance?.set ? "real balance left" : `left of ${c?.grant ? cents(c.grant.amount_usd) : "the grant"}`}
+            </p>
           </div>
         </div>
       </Panel>

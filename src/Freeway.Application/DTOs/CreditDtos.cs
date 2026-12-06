@@ -27,6 +27,9 @@ public class CreditOverviewDto
     /// <summary>The API key in use, as far as Freeway can know it. Null until first seen.</summary>
     public CreditKeyDto? Key { get; set; }
 
+    /// <summary>The real balance and the floor. Always present; <c>Set</c> is false until a balance is entered.</summary>
+    public CreditBalanceDto Balance { get; set; } = new();
+
     /// <summary>Spent this cycle at list price, from Freeway's own count.</summary>
     public decimal UsedUsd { get; set; }
     public decimal RemainingUsd { get; set; }
@@ -98,6 +101,51 @@ public class CreditKeyDto
     public string? LastRejection { get; set; }
     public DateTime? WarnedAt { get; set; }
     public DateTime? ExpiredNoticeAt { get; set; }
+}
+
+/// <summary>The owner-entered balance, and where the credit stops.</summary>
+public class CreditBalanceDto
+{
+    /// <summary>Whether a balance has been entered. Until then the per-cycle rule applies.</summary>
+    public bool Set { get; set; }
+
+    /// <summary>The reading as entered, and when it was read.</summary>
+    public decimal? ReadingUsd { get; set; }
+    public DateTime? AsOf { get; set; }
+    public string? Note { get; set; }
+
+    /// <summary>Counted by Freeway since the reading.</summary>
+    public decimal SpentSinceUsd { get; set; }
+
+    /// <summary>Monthly renewals added since the reading.</summary>
+    public decimal RenewalsSinceUsd { get; set; }
+
+    /// <summary>Reading + renewals − spent since.</summary>
+    public decimal? LeftUsd { get; set; }
+
+    /// <summary>What can still be spent before the floor.</summary>
+    public decimal? AboveFloorUsd { get; set; }
+
+    public decimal FloorUsd { get; set; }
+    public decimal WarnUsd { get; set; }
+    public bool RenewalsAdd { get; set; }
+
+    /// <summary>Days until the floor at this cycle's pace; null when there is no pace yet.</summary>
+    public double? DaysToFloor { get; set; }
+
+    public DateTime? WarnedAt { get; set; }
+    public DateTime? FloorNoticeAt { get; set; }
+}
+
+public class SetCreditBalanceRequest
+{
+    /// <summary>The balance shown on the provider's billing page, in USD.</summary>
+    public decimal? AmountUsd { get; set; }
+
+    /// <summary>When it was read. Defaults to now.</summary>
+    public DateTime? AsOf { get; set; }
+
+    public string? Note { get; set; }
 }
 
 public class UpdateCreditKeyRequest

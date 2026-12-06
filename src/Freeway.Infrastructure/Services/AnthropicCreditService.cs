@@ -93,7 +93,13 @@ public class AnthropicCreditService : IAnthropicCreditService
         _ => Config.LowModel
     };
 
-    public AnthropicCreditStatus Status => _ledger.Snapshot(IsConfigured, Config.StopAt, _clock.UtcNow);
+    public AnthropicCreditStatus Status => _ledger.Snapshot(IsConfigured, Config.StopAt, Config.FloorUsd, _clock.UtcNow);
+
+    public decimal FloorUsd => Config.FloorUsd;
+
+    public decimal WarnUsd => Config.WarnUsd;
+
+    public bool RenewalsAddToBalance => Config.RenewalAddsToBalance;
 
     #region Completion
 
@@ -615,7 +621,27 @@ public class AnthropicCreditService : IAnthropicCreditService
                             l.CreatedAt >= grant.StartsAt && l.CreatedAt < grant.ExpiresAt)
                 .SumAsync(l => l.CreditCostUsd ?? 0m, cancellationToken);
 
-        _ledger.Apply(grant, used, now);
+        var balance = await _db.CreditBalances
+            .Where(b => b.Provider == ProviderName)
+            .OrderByDescending(b => b.AsOf).ThenByDescending(b => b.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        decimal renewals = 0m, spentSince = 0m;
+        if (balance is not null)
+        {
+            spentSince = await _db.UsageLogs
+                .Where(l => l.Provider == ProviderName && l.CreditCostUsd != null && l.CreatedAt >= balance.AsOf)
+                .SumAsync(l => l.CreditCostUsd ?? 0m, cancellationToken);
+
+            if (Config.RenewalAddsToBalance)
+            {
+                renewals = await _db.CreditGrants
+                    .Where(g => g.Provider == ProviderName && g.StartsAt > balance.AsOf && g.StartsAt <= now)
+                    .SumAsync(g => g.AmountUsd, cancellationToken);
+            }
+        }
+
+        _ledger.Apply(grant, used, balance, renewals, spentSince, now);
         var status = Status;
         _logger.LogDebug("Anthropic credit: {Status}", status.Describe());
         return status;
@@ -732,6 +758,40 @@ public class AnthropicCreditService : IAnthropicCreditService
 
     #endregion
 
+    #region Real balance
+
+    public async Task<AnthropicCreditStatus> SetBalanceAsync(
+        decimal amountUsd, DateTime? asOf, string? note, CancellationToken cancellationToken = default)
+    {
+        var now = _clock.UtcNow;
+        _db.CreditBalances.Add(new CreditBalance
+        {
+            Id = Guid.NewGuid(),
+            Provider = ProviderName,
+            AmountUsd = Math.Max(0, amountUsd),
+            // A reading in the future would hide spend; clamp it to now.
+            AsOf = asOf is { } at && at < now ? at : now,
+            Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+            CreatedAt = now
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Anthropic credit balance set to ${Amount}", amountUsd);
+        return await RefreshAsync(cancellationToken);
+    }
+
+    public async Task<AnthropicCreditStatus> ClearBalanceAsync(CancellationToken cancellationToken = default)
+    {
+        var readings = await _db.CreditBalances.Where(b => b.Provider == ProviderName).ToListAsync(cancellationToken);
+        _db.CreditBalances.RemoveRange(readings);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Anthropic credit balance cleared; back to the per-cycle rule");
+        return await RefreshAsync(cancellationToken);
+    }
+
+    #endregion
+
     #region Project caps and budgets
 
     public async Task<string?> ProjectCapReachedAsync(Guid projectId, CancellationToken cancellationToken = default)
@@ -786,8 +846,10 @@ public class AnthropicCreditService : IAnthropicCreditService
         var daysLeft = Math.Max(0, totalDays - elapsed);
 
         var used = status.UsedUsd;
-        var usable = status.UsableUsd;
-        var remainingUsable = Math.Max(0, usable - used);
+        // Whichever rule stops the credit: the balance floor once a balance is entered,
+        // otherwise the cycle's share of the grant.
+        var remainingUsable = status.SpendableBeforeStopUsd;
+        var usable = status.Balance is null ? status.UsableUsd : used + remainingUsable;
         var burn = used / (decimal)Math.Max(elapsed, 0.25);
         var projected = Math.Min(grant.AmountUsd, used + burn * (decimal)daysLeft);
 
@@ -812,6 +874,12 @@ public class AnthropicCreditService : IAnthropicCreditService
         budget.Credit.RemainingUsableUsd = Math.Round(remainingUsable, 4);
         budget.Credit.BurnPerDayUsd = Math.Round(burn, 4);
         budget.Credit.ProjectedUnusedUsd = Math.Round(Math.Max(0, grant.AmountUsd - projected), 4);
+        if (status.BalanceLeftUsd is { } left)
+        {
+            budget.Credit.BalanceUsd = Math.Round(left, 4);
+            budget.Credit.FloorUsd = status.FloorUsd;
+            budget.Credit.BalanceAsOf = status.Balance!.AsOf;
+        }
 
         budget.Project.CreditUsedUsd = Math.Round(projectUsed, 6);
         budget.Project.CreditUsedTodayUsd = Math.Round(rows.Where(r => r.CreatedAt >= today).Sum(r => r.Cost), 6);
@@ -868,6 +936,9 @@ public class AnthropicCreditService : IAnthropicCreditService
 
         /// <summary>Per-project credit caps in USD, by project name or id.</summary>
         public Dictionary<string, decimal> ProjectCaps { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public decimal FloorUsd { get; init; }
+        public decimal WarnUsd { get; init; }
+        public bool RenewalAddsToBalance { get; init; }
 
         public static Settings FromEnvironment()
         {
@@ -920,7 +991,11 @@ public class AnthropicCreditService : IAnthropicCreditService
                 OutagePauseMinutes = Math.Max(1, Int("ANTHROPIC_OUTAGE_PAUSE_MINUTES", 5)),
                 LowModel = Env("ANTHROPIC_LOW_MODEL") ?? "claude-haiku-5-5",
                 LowEffort = Env("ANTHROPIC_LOW_EFFORT") ?? "low",
-                ProjectCaps = CreditBudgetMath.ParseCaps(Env("ANTHROPIC_CREDIT_PROJECT_CAPS"))
+                ProjectCaps = CreditBudgetMath.ParseCaps(Env("ANTHROPIC_CREDIT_PROJECT_CAPS")),
+                // Only used once the real balance has been entered on the dashboard.
+                FloorUsd = Math.Max(0, Dec("ANTHROPIC_CREDIT_FLOOR_USD", 15m)),
+                WarnUsd = Math.Max(0, Dec("ANTHROPIC_CREDIT_WARN_USD", 30m)),
+                RenewalAddsToBalance = !(bool.TryParse(Env("ANTHROPIC_CREDIT_RENEWAL_ADDS_TO_BALANCE"), out var adds) && !adds)
             };
         }
     }

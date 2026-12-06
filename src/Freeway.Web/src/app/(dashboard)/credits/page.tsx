@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CalendarClock, Coins, KeyRound, Mail, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarClock, Coins, KeyRound, Mail, RefreshCw, Wallet } from "lucide-react";
 import { PageHead } from "@/components/shell/page-head";
 import { Panel, PanelHead, PanelBody, Rule } from "@/components/ui/panel";
 import { Tag } from "@/components/ui/tag";
@@ -21,7 +21,7 @@ import type { CreditOverview, CreditState } from "@/lib/types";
 
 const STATE: Record<CreditState, { label: string; tone: "ok" | "warn" | "bad" | "neutral" }> = {
   active: { label: "in use", tone: "ok" },
-  exhausted: { label: "used up", tone: "warn" },
+  exhausted: { label: "stopped", tone: "warn" },
   blocked: { label: "paused", tone: "bad" },
   no_grant: { label: "no credit this cycle", tone: "warn" },
   unchecked: { label: "counting…", tone: "neutral" },
@@ -94,8 +94,12 @@ export default function CreditsPage() {
           </section>
 
           <section className="grid gap-4 lg:grid-cols-2">
-            <Chain c={c} />
+            <BalancePanel c={c} />
             <KeyPanel c={c} />
+          </section>
+
+          <section>
+            <Chain c={c} />
           </section>
 
           <section>
@@ -126,6 +130,71 @@ export default function CreditsPage() {
 
 /** The figure this page exists for: how much of the credit is left, and where it is heading. */
 function Balance({ c }: { c: CreditOverview }) {
+  return c.balance.set ? <RealBalance c={c} /> : <CycleBalance c={c} />;
+}
+
+/** With a balance entered: what is really left, and how far it is from the floor. */
+function RealBalance({ c }: { c: CreditOverview }) {
+  const state = STATE[c.state];
+  const b = c.balance;
+  const start = Number(b.reading_usd ?? 0) + Number(b.renewals_since_usd);
+  const left = Number(b.left_usd ?? 0);
+  const floor = Number(b.floor_usd);
+  const leftPct = start > 0 ? Math.max(0, Math.min(100, (left / start) * 100)) : 0;
+  const floorPct = start > 0 ? Math.max(0, Math.min(100, (floor / start) * 100)) : 0;
+
+  return (
+    <Panel className="lane-premium lane-halo flex flex-col justify-between p-5">
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-base font-semibold text-text-3">Balance left</p>
+          <Tag tone={state.tone} dot>
+            {state.label}
+          </Tag>
+        </div>
+        <p className="num mt-3 text-5xl font-extrabold text-text">{money(left)}</p>
+        <p className="mt-1 text-base text-text-2">
+          {money(b.reading_usd ?? 0)} on {b.as_of ? fullDate(b.as_of) : "—"}
+          {Number(b.renewals_since_usd) > 0 && <> + {money(b.renewals_since_usd)} renewed</>} − {money(b.spent_since_usd)} spent
+        </p>
+
+        {/* The bar is what is left of the reading; the tick is the floor, where Freeway stops. */}
+        <div className="relative mt-4 h-2 w-full overflow-hidden rounded-full bg-sunken" aria-hidden>
+          <div
+            className={cn(
+              "h-full rounded-full transition-[width] duration-500 ease-out",
+              c.state === "exhausted" ? "bg-warn" : "lane-bg"
+            )}
+            style={{ width: `${Math.max(leftPct, leftPct > 0 ? 1 : 0)}%` }}
+          />
+          <span className="absolute inset-y-0 w-px bg-text-2" style={{ left: `${floorPct}%` }} />
+        </div>
+        <p className="mt-1.5 text-xs text-text-3">
+          Stops at {money(floor)} · {money(b.above_floor_usd ?? 0)} to spend before then
+          {b.days_to_floor != null && <> · about {Math.round(b.days_to_floor)} days at this pace</>}
+        </p>
+
+        {(c.state === "blocked" || c.state === "no_grant") && (
+          <p className="mt-3 rounded border border-bad/30 bg-bad/[0.07] px-3 py-2 text-sm text-text-2">
+            {c.summary}
+          </p>
+        )}
+      </div>
+
+      <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-hair pt-4">
+        <Figure label="This cycle" value={money(c.used_usd)} />
+        <Figure label="Per day" value={money(c.burn_per_day_usd)} />
+        <Figure label="Renews" value={c.grant ? fullDate(c.grant.expires_at) : "—"} />
+        <Figure label="Days to floor" value={b.days_to_floor != null ? b.days_to_floor.toFixed(0) : "—"} />
+        <Figure label="Requests" value={count(c.requests)} />
+        <Figure label="Saved vs paid" value={money(c.avoided_usd)} />
+      </dl>
+    </Panel>
+  );
+}
+
+/** Without a balance: the cycle's grant, stopping at a share of it. */
+function CycleBalance({ c }: { c: CreditOverview }) {
   const state = STATE[c.state];
   const grant = c.grant;
   const used = grant ? Math.min(100, (c.used_usd / Math.max(grant.amount_usd, 0.0001)) * 100) : 0;
@@ -184,7 +253,11 @@ function Chain({ c }: { c: CreditOverview }) {
   const steps = [
     {
       name: "Claude API credit",
-      detail: c.lanes.map((l) => `${l.tier} → ${l.model}`).join(" · ") || "no lanes",
+      detail:
+        (c.lanes.map((l) => `${l.tier} → ${l.model}`).join(" · ") || "no lanes") +
+        (c.balance.set
+          ? ` · until ${money(c.balance.floor_usd)} of the balance is left`
+          : ` · until ${pct(c.stop_at_percent)} of the cycle's grant is spent`),
       tag: <Tag tone={STATE[c.state].tone}>{STATE[c.state].label}</Tag>,
     },
     {
@@ -228,6 +301,117 @@ function Chain({ c }: { c: CreditOverview }) {
           <span className="text-text-2">{c.last_error.split("\n")[0]}</span>
         </p>
       )}
+    </Panel>
+  );
+}
+
+/**
+ * The real balance. The provider will not tell Freeway, so you copy it off the billing page;
+ * Freeway then counts down from it and stops at the floor.
+ */
+function BalancePanel({ c }: { c: CreditOverview }) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const b = c.balance;
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["credits"] });
+
+  const save = useMutation({
+    mutationFn: () => creditsApi.setBalance(Number(amount), note.trim() || undefined),
+    onSuccess: (r) => {
+      toast(`Balance saved: ${money(r.balance_usd ?? 0)} left, stops at ${money(r.floor_usd)}`, "success");
+      setAmount("");
+      setNote("");
+      refresh();
+    },
+    onError: () => toast("Could not save the balance", "error"),
+  });
+
+  const clear = useMutation({
+    mutationFn: creditsApi.clearBalance,
+    onSuccess: () => {
+      toast("Balance cleared; back to the monthly grant rule", "success");
+      refresh();
+    },
+    onError: () => toast("Could not clear the balance", "error"),
+  });
+
+  const valid = amount.trim() !== "" && Number.isFinite(Number(amount)) && Number(amount) >= 0;
+
+  return (
+    <Panel>
+      <PanelHead
+        title="Real balance"
+        meta={`Emailed at ${money(b.warn_usd)} left, and when it stops at ${money(b.floor_usd)}`}
+        action={
+          b.set ? (
+            <Tag tone={c.state === "exhausted" ? "warn" : "ok"} dot>
+              {money(b.left_usd ?? 0)} left
+            </Tag>
+          ) : (
+            <Tag>not set</Tag>
+          )
+        }
+      />
+      {b.set ? (
+        <dl className="divide-y divide-hair">
+          <Row icon={Wallet} label="Entered" value={`${money(b.reading_usd ?? 0)} · ${b.as_of ? dateTime(b.as_of) : "—"}`} />
+          <Row icon={Coins} label="Spent since" value={money(b.spent_since_usd)} />
+          {b.renewals_add && (
+            <Row icon={CalendarClock} label="Renewals added" value={money(b.renewals_since_usd)} />
+          )}
+          {b.note && <Row icon={Wallet} label="Note" value={b.note} />}
+          {b.warned_at && <Row icon={Mail} label="Low balance email" value={dateTime(b.warned_at)} />}
+          {b.floor_notice_at && <Row icon={Mail} label="Stopped email" value={dateTime(b.floor_notice_at)} tone="bad" />}
+        </dl>
+      ) : (
+        <PanelBody>
+          <p className="text-base text-text-2">
+            Until you enter it, Freeway stops at {pct(c.stop_at_percent)} of each month&apos;s{" "}
+            {money(c.grant?.amount_usd ?? 0)} grant. Enter the balance from Anthropic&apos;s billing page and it will
+            use all of it, down to {money(b.floor_usd)}.
+          </p>
+        </PanelBody>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2 border-t border-hair p-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) save.mutate();
+        }}
+      >
+        <div className="w-36">
+          <Field
+            label="Balance now (USD)"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder={b.left_usd != null ? Number(b.left_usd).toFixed(2) : "206.00"}
+          />
+        </div>
+        <div className="min-w-[10rem] flex-1">
+          <Field label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="From the billing page" />
+        </div>
+        <Button type="submit" size="md" busy={save.isPending} disabled={!valid}>
+          {b.set ? "Update" : "Save"}
+        </Button>
+        {b.set && (
+          <Button type="button" size="md" variant="ghost" busy={clear.isPending} onClick={() => clear.mutate()}>
+            Clear
+          </Button>
+        )}
+      </form>
+      <p className="px-4 pb-4 text-xs text-text-3">
+        {b.renewals_add
+          ? "Each month's renewal is added automatically. "
+          : "Monthly renewals are not added; enter the balance again after one. "}
+        Re-enter it whenever you check the billing page, to correct any drift.
+      </p>
     </Panel>
   );
 }

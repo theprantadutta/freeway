@@ -16,6 +16,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<User> Users => Set<User>();
     public DbSet<CreditGrant> CreditGrants => Set<CreditGrant>();
     public DbSet<ProviderKey> ProviderKeys => Set<ProviderKey>();
+    public DbSet<CreditBalance> CreditBalances => Set<CreditBalance>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

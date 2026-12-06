@@ -137,7 +137,11 @@ function RouteStatus({ onNavigate }: { onNavigate?: () => void }) {
     {
       label: "Claude credit",
       state: !c ? "loading" : !c.configured ? "off" : c.can_serve ? "up" : "down",
-      value: c?.configured ? `${money(c.remaining_usd)} left` : c ? "Off" : "…",
+      value: c?.configured
+        ? `${money(c.balance?.set ? Number(c.balance.left_usd ?? 0) : c.remaining_usd)} left`
+        : c
+          ? "Off"
+          : "…",
       href: "/credits",
     },
     {

@@ -28,9 +28,16 @@ public sealed class AnthropicCreditLedger
     private DateTime? _keyRejectedAt;
     private string? _keyRejection;
     private int _consecutiveFailures;
+    private CreditBalance? _balance;
+    private decimal _balanceRenewals;
+    private decimal _balanceSpent;
 
     /// <summary>The current position. Re-evaluated on each read, so a block lifts by itself.</summary>
-    public AnthropicCreditStatus Snapshot(bool configured, decimal stopAt, DateTime now)
+    public AnthropicCreditStatus Snapshot(bool configured, decimal stopAt, DateTime now) =>
+        Snapshot(configured, stopAt, 0m, now);
+
+    /// <inheritdoc cref="Snapshot(bool, decimal, DateTime)"/>
+    public AnthropicCreditStatus Snapshot(bool configured, decimal stopAt, decimal floor, DateTime now)
     {
         lock (_gate)
         {
@@ -44,14 +51,23 @@ public sealed class AnthropicCreditLedger
                 LastError = _lastError,
                 LastErrorAt = _lastErrorAt,
                 RefreshedAt = _refreshedAt,
-                LastUsedAt = _lastUsedAt
+                LastUsedAt = _lastUsedAt,
+                Balance = _balance,
+                BalanceRenewalsUsd = Math.Round(_balanceRenewals, 6),
+                BalanceSpentUsd = Math.Round(_balanceSpent, 6),
+                FloorUsd = floor
             };
+
+            // With a real balance entered, the floor decides; otherwise the cycle's share.
+            var spent = _balance is not null
+                ? CreditBalanceMath.AtFloor(CreditBalanceMath.Left(_balance.AmountUsd, _balanceRenewals, _balanceSpent), floor)
+                : _grant is not null && _used >= _grant.AmountUsd * stopAt;
 
             status.State = !configured ? AnthropicCreditState.Off
                 : !_counted ? AnthropicCreditState.Unchecked
                 : _grant is null || now < _grant.StartsAt || now >= _grant.ExpiresAt ? AnthropicCreditState.NoGrant
                 : _blockedUntil is { } until && now < until ? AnthropicCreditState.Blocked
-                : _used >= _grant.AmountUsd * stopAt ? AnthropicCreditState.Exhausted
+                : spent ? AnthropicCreditState.Exhausted
                 : AnthropicCreditState.Active;
 
             if (status.State != AnthropicCreditState.Blocked)
@@ -65,10 +81,20 @@ public sealed class AnthropicCreditLedger
     }
 
     /// <summary>Takes the grant and the count from the logs.</summary>
-    public void Apply(CreditGrant? grant, decimal loggedUsd, DateTime now)
+    public void Apply(CreditGrant? grant, decimal loggedUsd, DateTime now) =>
+        Apply(grant, loggedUsd, null, 0m, 0m, now);
+
+    /// <summary>Takes the grant and the count from the logs, and the balance reading if there is one.</summary>
+    public void Apply(CreditGrant? grant, decimal loggedUsd, CreditBalance? balance, decimal renewalsSince, decimal loggedSinceBalance, DateTime now)
     {
         lock (_gate)
         {
+            // Same rule as the cycle count: for the same reading, never move backwards.
+            var sameReading = balance is not null && _balance is not null && balance.Id == _balance.Id;
+            _balanceSpent = balance is null ? 0m : sameReading ? Math.Max(_balanceSpent, loggedSinceBalance) : loggedSinceBalance;
+            _balance = balance;
+            _balanceRenewals = balance is null ? 0m : renewalsSince;
+
             var sameCycle = grant is not null && _grant is not null && grant.Id == _grant.Id;
 
             // A new cycle starts from what the logs say. Within one, keep whichever is
@@ -88,6 +114,7 @@ public sealed class AnthropicCreditLedger
         lock (_gate)
         {
             _used += usd;
+            if (_balance is not null) _balanceSpent += usd;
             _lastUsedAt = now;
         }
     }

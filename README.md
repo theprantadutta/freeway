@@ -599,7 +599,10 @@ Environment variables (see `.env.example`):
 | `ANTHROPIC_CREDIT_ENABLED` | No | Turn the credit off without removing the key (default: true) |
 | `ANTHROPIC_CREDIT_MONTHLY_USD` | No | The monthly grant (default: 100) |
 | `ANTHROPIC_CREDIT_RENEWAL_DAY` | No | Day of the month the grant renews, the day of the Console's "Expires on" (default: 1) |
-| `ANTHROPIC_CREDIT_STOP_AT` | No | Stop using the credit at this share of the grant (default: 0.97) |
+| `ANTHROPIC_CREDIT_STOP_AT` | No | Stop using the credit at this share of the grant (default: 0.97). Only until a real balance is entered |
+| `ANTHROPIC_CREDIT_FLOOR_USD` | No | Once a real balance is entered on the Credits page, stop using the credit when this much is left (default: 15) |
+| `ANTHROPIC_CREDIT_WARN_USD` | No | Email when this much of the entered balance is left (default: 30) |
+| `ANTHROPIC_CREDIT_RENEWAL_ADDS_TO_BALANCE` | No | Add each monthly renewal to the entered balance (default: true; set false if unused credit expires) |
 | `ANTHROPIC_CREDIT_PROJECT_CAPS` | No | Per-project credit share per cycle in USD, by name or id, e.g. `quotely:50,atlas:10`. Past it, that project skips the credit (default: none) |
 | `ANTHROPIC_CREDIT_TIERS` | No | Lanes that use the credit (default: `premium,moderate,low`) |
 | `ANTHROPIC_PREMIUM_MODEL` / `_MODERATE_MODEL` / `_LOW_MODEL` | No | Model per lane (default: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) |
@@ -1128,9 +1131,21 @@ cycle is a row in `credit_grants`, opened automatically each month on
 dashboard to match the Console's Billing page. The count is re-read from the logs every
 five minutes.
 
+**The real balance.** Unused credit can build up, so stopping at a share of one month's
+grant can leave money unspent. Enter the balance from the provider's billing page on the
+Credits page (or `PUT /admin/credits/balance` with `{"amount_usd": 206}`) and Freeway
+switches rules: it counts down from that reading (adding each monthly renewal, unless
+`ANTHROPIC_CREDIT_RENEWAL_ADDS_TO_BALANCE=false`) and keeps using the credit until
+`ANTHROPIC_CREDIT_FLOOR_USD` is left (default $15). It emails at
+`ANTHROPIC_CREDIT_WARN_USD` left (default $30) and again when it stops. Re-enter the
+balance whenever you look, to correct drift; each reading re-arms both emails. Clear it
+(`DELETE /admin/credits/balance`) to go back to the per-cycle rule. Raise the workspace's
+monthly spend limit in the Console too, or the provider will stop it at that limit first.
+
 **When it stops.** The credit is skipped, and the request goes on to the bridge, when:
 
-- the count reaches `ANTHROPIC_CREDIT_STOP_AT` of the grant (default 97%);
+- with a real balance entered, what is left of it reaches `ANTHROPIC_CREDIT_FLOOR_USD`;
+  without one, the count reaches `ANTHROPIC_CREDIT_STOP_AT` of the grant (default 97%);
 - Anthropic says the credit balance is too low (paused for an hour, then retried);
 - the key is rejected (paused 15 minutes, and you are emailed);
 - the API is down: three timeouts or 5xx errors in a row pause it for five minutes, so an
@@ -1239,7 +1254,9 @@ served at `/budget`. Admin keys and logins get `401`: the answer is per project.
 ```
 
 - `usable_usd` is the grant times `ANTHROPIC_CREDIT_STOP_AT`: Freeway stops using the
-  credit there. `remaining_usable_usd` is what is left of it.
+  credit there. `remaining_usable_usd` is what is left of it. Once the owner has entered
+  the real balance, `remaining_usable_usd` is instead what is left above the floor, and
+  `balance_usd`, `floor_usd` and `balance_as_of` are filled in (null until then).
 - `spendable_usd` = max(0, min(remaining_usable − reserve, cap − credit_used)), where
   the reserve is the other projects' spend per day so far × days left × 1.5, so one
   project spending its surplus cannot starve the rest before the reset. It is 0 when

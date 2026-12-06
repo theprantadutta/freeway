@@ -329,6 +329,46 @@ public class AdminController : BaseApiController
         });
     }
 
+    /// <summary>
+    /// Records the real credit balance, as the provider's billing page shows it. From then
+    /// on the credit is used until what is left reaches ANTHROPIC_CREDIT_FLOOR_USD, rather
+    /// than stopping at a share of the monthly grant. Re-enter it whenever you look.
+    /// </summary>
+    [HttpPut("credits/balance")]
+    public async Task<ActionResult> SetCreditBalance(
+        [FromBody] SetCreditBalanceRequest request,
+        [FromServices] IAnthropicCreditService credit)
+    {
+        if (request.AmountUsd is not { } amount || amount < 0 || amount > 1_000_000)
+        {
+            return BadRequest(new { detail = "amount_usd must be between 0 and 1,000,000", error = "Invalid amount" });
+        }
+
+        var asOf = request.AsOf is { } a
+            ? (a.Kind == DateTimeKind.Utc ? a : a.Kind == DateTimeKind.Local ? a.ToUniversalTime() : DateTime.SpecifyKind(a, DateTimeKind.Utc))
+            : (DateTime?)null;
+
+        var status = await credit.SetBalanceAsync(amount, asOf, request.Note);
+        return Ok(BalanceResponse(status));
+    }
+
+    /// <summary>Forgets the entered balance; the credit goes back to stopping at a share of the monthly grant.</summary>
+    [HttpDelete("credits/balance")]
+    public async Task<ActionResult> ClearCreditBalance([FromServices] IAnthropicCreditService credit)
+    {
+        var status = await credit.ClearBalanceAsync();
+        return Ok(BalanceResponse(status));
+    }
+
+    private static object BalanceResponse(AnthropicCreditStatus status) => new
+    {
+        balance_usd = status.BalanceLeftUsd is { } left ? Math.Round(left, 4) : (decimal?)null,
+        floor_usd = status.FloorUsd,
+        as_of = status.Balance?.AsOf,
+        state = status.State == AnthropicCreditState.NoGrant ? "no_grant" : status.State.ToString().ToLowerInvariant(),
+        summary = status.Describe()
+    };
+
     /// <summary>Corrects a cycle's amount or dates to match the Console.</summary>
     [HttpPut("credits/grants/{id:guid}")]
     public async Task<ActionResult> UpdateCreditGrant(Guid id, [FromBody] UpdateCreditGrantRequest request)

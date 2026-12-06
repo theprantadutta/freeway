@@ -370,6 +370,24 @@ export interface CreditGrant {
   requests: number;
 }
 
+/** The real balance as entered from the billing page, and the floor where the credit stops. */
+export interface CreditBalance {
+  set: boolean;
+  reading_usd?: number | null;
+  as_of?: string | null;
+  note?: string | null;
+  spent_since_usd: number;
+  renewals_since_usd: number;
+  left_usd?: number | null;
+  above_floor_usd?: number | null;
+  floor_usd: number;
+  warn_usd: number;
+  renewals_add: boolean;
+  days_to_floor?: number | null;
+  warned_at?: string | null;
+  floor_notice_at?: string | null;
+}
+
 export interface CreditKey {
   hint: string;
   fingerprint: string;
@@ -424,6 +442,7 @@ export interface CreditOverview {
   stop_at_percent: number;
   grant?: CreditGrant | null;
   key?: CreditKey | null;
+  balance: CreditBalance;
   used_usd: number;
   remaining_usd: number;
   usable_usd: number;

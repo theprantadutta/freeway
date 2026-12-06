@@ -88,6 +88,7 @@ public static class DependencyInjection
         services.AddSingleton<AnthropicCreditLedger>();
         services.AddScoped<IAnthropicCreditService, AnthropicCreditService>();
         services.AddScoped<AnthropicKeyWatch>();
+        services.AddScoped<AnthropicBalanceWatch>();
 
         // Register orchestrator
         services.AddScoped<IProviderOrchestrator, ProviderOrchestrator>();

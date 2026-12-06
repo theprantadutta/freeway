@@ -11,6 +11,7 @@ public interface IAppDbContext
     DbSet<User> Users { get; }
     DbSet<CreditGrant> CreditGrants { get; }
     DbSet<ProviderKey> ProviderKeys { get; }
+    DbSet<CreditBalance> CreditBalances { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

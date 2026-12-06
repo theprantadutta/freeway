@@ -39,7 +39,9 @@ export function CreditBurn({ c, height = 280 }: { c: CreditOverview; height?: nu
   const lastX = pts.length ? pts[pts.length - 1][0] : x(0);
   const lastY = pts.length ? pts[pts.length - 1][1] : y(0);
   const area = `${line}L${lastX},${y(0)}L${x(0)},${y(0)}Z`;
-  const stopVisible = stopAt <= yMax;
+  // With a real balance entered the credit stops at its floor, not at a share of this grant,
+  // so the cycle has no stop line to draw.
+  const stopVisible = !c.balance?.set && stopAt <= yMax;
 
   const step = innerW / totalDays;
   const active = hover != null && hover < cumulative.length ? hover : null;

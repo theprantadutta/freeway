@@ -58,6 +58,23 @@ public class GetCreditOverviewQueryHandler : IRequestHandler<GetCreditOverviewQu
                 .ToList()
         };
 
+        dto.Balance = new CreditBalanceDto
+        {
+            Set = status.Balance is not null,
+            ReadingUsd = status.Balance?.AmountUsd,
+            AsOf = status.Balance?.AsOf,
+            Note = status.Balance?.Note,
+            SpentSinceUsd = Math.Round(status.BalanceSpentUsd, 6),
+            RenewalsSinceUsd = status.BalanceRenewalsUsd,
+            LeftUsd = status.BalanceLeftUsd is { } left ? Math.Round(left, 6) : null,
+            AboveFloorUsd = status.Balance is null ? null : Math.Round(status.SpendableBeforeStopUsd, 6),
+            FloorUsd = _credit.FloorUsd,
+            WarnUsd = _credit.WarnUsd,
+            RenewalsAdd = _credit.RenewalsAddToBalance,
+            WarnedAt = status.Balance?.WarnedAt,
+            FloorNoticeAt = status.Balance?.FloorNoticeAt
+        };
+
         if (_credit.KeyFingerprint is { } fingerprint)
         {
             var key = await _context.ProviderKeys
@@ -131,6 +148,11 @@ public class GetCreditOverviewQueryHandler : IRequestHandler<GetCreditOverviewQu
         dto.BurnPerDayUsd = Math.Round(status.UsedUsd / (decimal)basis, 6);
         dto.ProjectedUsd = Math.Round(Math.Min(grant.AmountUsd, status.UsedUsd + dto.BurnPerDayUsd * (decimal)dto.DaysLeft), 2);
         dto.ProjectedUnusedUsd = Math.Round(Math.Max(0, grant.AmountUsd - dto.ProjectedUsd), 2);
+
+        if (dto.Balance.AboveFloorUsd is { } above && above > 0 && dto.BurnPerDayUsd > 0)
+        {
+            dto.Balance.DaysToFloor = Math.Round((double)(above / dto.BurnPerDayUsd), 1);
+        }
 
         var rows = await _context.UsageLogs
             .Where(l => l.Provider == Provider && l.CreditCostUsd != null &&

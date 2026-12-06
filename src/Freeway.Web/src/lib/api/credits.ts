@@ -26,6 +26,17 @@ export const creditsApi = {
   getLocalClaude: () =>
     api.get<{ configured: boolean; can_serve: boolean; state: string; summary: string }>("/admin/local-claude"),
 
+  /** The real balance from the billing page. The credit is then used until it reaches the floor. */
+  setBalance: (amountUsd: number, note?: string) =>
+    api.put<{ balance_usd: number | null; floor_usd: number; state: string; summary: string }>("/admin/credits/balance", {
+      amount_usd: amountUsd,
+      note: note || null,
+    }),
+
+  /** Forgets the entered balance: back to stopping at a share of the monthly grant. */
+  clearBalance: () =>
+    api.delete<{ balance_usd: number | null; floor_usd: number; state: string; summary: string }>("/admin/credits/balance"),
+
   sendTestReminder: () =>
     api.post<{ sent: boolean; recipient?: string | null; detail: string }>("/admin/credits/key/test-reminder"),
 };

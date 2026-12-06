@@ -18,12 +18,18 @@ public class AnthropicCreditJob : IAnthropicCreditJob
 {
     private readonly IAnthropicCreditService _credit;
     private readonly AnthropicKeyWatch _keys;
+    private readonly AnthropicBalanceWatch _balance;
     private readonly ILogger<AnthropicCreditJob> _logger;
 
-    public AnthropicCreditJob(IAnthropicCreditService credit, AnthropicKeyWatch keys, ILogger<AnthropicCreditJob> logger)
+    public AnthropicCreditJob(
+        IAnthropicCreditService credit,
+        AnthropicKeyWatch keys,
+        AnthropicBalanceWatch balance,
+        ILogger<AnthropicCreditJob> logger)
     {
         _credit = credit;
         _keys = keys;
+        _balance = balance;
         _logger = logger;
     }
 
@@ -43,6 +49,16 @@ public class AnthropicCreditJob : IAnthropicCreditJob
         {
             // The credit is optional; a failed recount leaves the last count in place.
             _logger.LogWarning(ex, "Anthropic credit refresh failed; keeping the previous count");
+        }
+
+        // Low-balance and floor emails, once a real balance has been entered.
+        try
+        {
+            await _balance.CheckAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Credit balance check failed");
         }
 
         // Expiry and rejection reminders for the key. Each is sent once, so running

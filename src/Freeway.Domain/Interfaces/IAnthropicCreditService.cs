@@ -68,6 +68,24 @@ public interface IAnthropicCreditService
 
     /// <summary>The credit as one project sees it: what is left, what it has used, and what it may still spend.</summary>
     Task<CreditBudget> GetBudgetAsync(Guid projectId, CancellationToken cancellationToken = default);
+
+    /// <summary>With a balance entered, the credit stops once what is left reaches this (ANTHROPIC_CREDIT_FLOOR_USD).</summary>
+    decimal FloorUsd { get; }
+
+    /// <summary>The "running low" email goes out once what is left reaches this (ANTHROPIC_CREDIT_WARN_USD).</summary>
+    decimal WarnUsd { get; }
+
+    /// <summary>Whether each monthly renewal is added to the entered balance (ANTHROPIC_CREDIT_RENEWAL_ADDS_TO_BALANCE).</summary>
+    bool RenewalsAddToBalance { get; }
+
+    /// <summary>
+    /// Records the real balance as the provider's billing page shows it. From then on the
+    /// credit is used until what is left (this, minus what Freeway counts after it) reaches the floor.
+    /// </summary>
+    Task<AnthropicCreditStatus> SetBalanceAsync(decimal amountUsd, DateTime? asOf, string? note, CancellationToken cancellationToken = default);
+
+    /// <summary>Forgets the entered balance and goes back to the per-cycle rule.</summary>
+    Task<AnthropicCreditStatus> ClearBalanceAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Returned by GET /v1/budget. Serialised in snake_case.</summary>
@@ -104,6 +122,15 @@ public class CreditBudgetCredit
     public decimal RemainingUsableUsd { get; set; }
     public decimal BurnPerDayUsd { get; set; }
     public decimal ProjectedUnusedUsd { get; set; }
+
+    /// <summary>The real balance left, once the owner has entered one; null until then.</summary>
+    public decimal? BalanceUsd { get; set; }
+
+    /// <summary>With a balance entered, where Freeway stops using the credit; null until then.</summary>
+    public decimal? FloorUsd { get; set; }
+
+    /// <summary>When the balance was last read off the billing page.</summary>
+    public DateTime? BalanceAsOf { get; set; }
 }
 
 public class CreditBudgetProject
@@ -138,7 +165,10 @@ public enum AnthropicCreditState
     /// <summary>No grant covers the current time.</summary>
     NoGrant,
 
-    /// <summary>Freeway's count has reached the stop-at share of the grant.</summary>
+    /// <summary>
+    /// Freeway's count has reached the stop-at share of the grant or, once the real
+    /// balance has been entered, what is left of it has reached the floor.
+    /// </summary>
     Exhausted,
 
     /// <summary>Anthropic refused recently (balance, key, rate limit); retried after a pause.</summary>
@@ -164,6 +194,29 @@ public class AnthropicCreditStatus
 
     public decimal RemainingUsd => Grant is null ? 0 : Math.Max(0, Grant.AmountUsd - UsedUsd);
 
+    /// <summary>
+    /// The latest real balance the owner entered, or null while none has been: then the
+    /// per-cycle rule (grant × <see cref="StopAt"/>) decides when the credit stops.
+    /// </summary>
+    public CreditBalance? Balance { get; set; }
+
+    /// <summary>Monthly renewals added since the reading (0 unless renewals add to the balance).</summary>
+    public decimal BalanceRenewalsUsd { get; set; }
+
+    /// <summary>What Freeway has counted since the reading.</summary>
+    public decimal BalanceSpentUsd { get; set; }
+
+    /// <summary>The balance left now, or null without a reading.</summary>
+    public decimal? BalanceLeftUsd => Balance is null ? null : Balance.AmountUsd + BalanceRenewalsUsd - BalanceSpentUsd;
+
+    /// <summary>With a reading, the credit stops once what is left reaches this.</summary>
+    public decimal FloorUsd { get; set; }
+
+    /// <summary>What may still be spent before the credit stops being used, by whichever rule applies.</summary>
+    public decimal SpendableBeforeStopUsd => BalanceLeftUsd is { } left
+        ? Math.Max(0, left - FloorUsd)
+        : Math.Max(0, UsableUsd - UsedUsd);
+
     public string? BlockedReason { get; set; }
     public DateTime? BlockedUntil { get; set; }
 
@@ -176,7 +229,11 @@ public class AnthropicCreditStatus
 
     public string Describe() => State switch
     {
+        AnthropicCreditState.Active when BalanceLeftUsd is { } left =>
+            $"active: ${left:0.00} of the balance left, stops at ${FloorUsd:0.00}; ${UsedUsd:0.00} used this cycle",
         AnthropicCreditState.Active => $"active: ${UsedUsd:0.00} of ${Grant?.AmountUsd ?? 0:0.00} used",
+        AnthropicCreditState.Exhausted when BalanceLeftUsd is { } left =>
+            $"at the floor: ${left:0.00} of the balance left, stops at ${FloorUsd:0.00}",
         AnthropicCreditState.Exhausted => $"exhausted: ${UsedUsd:0.00} used, stops at ${UsableUsd:0.00}",
         AnthropicCreditState.Blocked => $"paused until {BlockedUntil:u}: {BlockedReason}",
         AnthropicCreditState.NoGrant => "no credit grant covers today",
