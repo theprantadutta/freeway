@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Freeway.Infrastructure.Providers;
@@ -16,7 +17,7 @@ public class GroqProvider : BaseAiProvider, IModelFetcher
     public override string Name => "groq";
     public override string DisplayName => "Groq";
     public override bool IsFreeProvider => true;
-    public override string DefaultModelId => "llama-3.3-70b-versatile";
+    public override string DefaultModelId => "openai/gpt-oss-120b";
     protected override string ApiKey => _apiKey;
 
     public GroqProvider(HttpClient httpClient, ILogger<GroqProvider> logger) : base(httpClient, logger)
@@ -56,7 +57,8 @@ public class GroqProvider : BaseAiProvider, IModelFetcher
                 return CreateErrorResult(
                     $"Groq API error: {response.StatusCode}",
                     (int)stopwatch.ElapsedMilliseconds,
-                    (int)response.StatusCode);
+                    (int)response.StatusCode,
+                    RateLimitHints.Read(response, responseContent));
             }
 
             var groqResponse = JsonSerializer.Deserialize<GroqResponse>(responseContent, JsonOptions);

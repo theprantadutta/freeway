@@ -7,15 +7,26 @@ using Microsoft.Extensions.Logging;
 
 namespace Freeway.Infrastructure.Providers;
 
+/// <summary>
+/// HuggingFace Inference Providers, over its OpenAI-compatible router. The old
+/// api-inference.huggingface.co host, with the model in the path, no longer resolves.
+/// </summary>
 public class HuggingFaceProvider : BaseAiProvider, IModelFetcher
 {
+    private const string ChatUrl = "https://router.huggingface.co/v1/chat/completions";
+
     public string ProviderName => Name;
     public bool CanFetch => IsEnabled;
     private readonly string _apiKey;
 
     public override string Name => "huggingface";
     public override string DisplayName => "HuggingFace";
-    public override bool IsFreeProvider => true;
+
+    // Not free any more: free accounts get no monthly credit, and every call is billed at
+    // the serving provider's price (402 without prepaid credit). So, like OpenAI, it must
+    // stay out of the free lane, which may never produce a bill.
+    public override bool IsFreeProvider => false;
+
     public override string DefaultModelId => "meta-llama/Llama-3.2-3B-Instruct";
     protected override string ApiKey => _apiKey;
 
@@ -38,11 +49,9 @@ public class HuggingFaceProvider : BaseAiProvider, IModelFetcher
             cts.CancelAfter(TimeSpan.FromSeconds(CompletionTimeout));
 
             var model = string.IsNullOrEmpty(modelId) ? DefaultModelId : modelId;
-            var url = $"https://api-inference.huggingface.co/models/{model}/v1/chat/completions";
-
             var request = BuildRequest(model, messages, options);
 
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, ChatUrl);
             httpRequest.Headers.Add("Authorization", $"Bearer {_apiKey}");
             httpRequest.Content = JsonContent.Create(request, options: JsonOptions);
 
@@ -109,7 +118,7 @@ public class HuggingFaceProvider : BaseAiProvider, IModelFetcher
     {
         var model = string.IsNullOrEmpty(modelId) ? DefaultModelId : modelId;
         return StreamOpenAiCompatibleAsync(
-            $"https://api-inference.huggingface.co/models/{model}/v1/chat/completions",
+            ChatUrl,
             model,
             BuildRequest(model, messages, options),
             "HuggingFace",
@@ -131,17 +140,11 @@ public class HuggingFaceProvider : BaseAiProvider, IModelFetcher
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-        // HuggingFace Inference API doesn't have a simple models listing endpoint
-        // Return a curated list of known-good models for chat
+        // A short curated list, kept to models the router still serves.
         var models = new List<ProviderModelInfo>
         {
             new() { Id = "meta-llama/Llama-3.2-3B-Instruct", Name = "Llama 3.2 3B Instruct", ProviderName = Name, IsAvailable = true },
             new() { Id = "meta-llama/Llama-3.1-8B-Instruct", Name = "Llama 3.1 8B Instruct", ProviderName = Name, IsAvailable = true },
-            new() { Id = "mistralai/Mistral-7B-Instruct-v0.3", Name = "Mistral 7B Instruct v0.3", ProviderName = Name, IsAvailable = true },
-            new() { Id = "microsoft/Phi-3-mini-4k-instruct", Name = "Phi-3 Mini 4K Instruct", ProviderName = Name, IsAvailable = true },
-            new() { Id = "google/gemma-2-9b-it", Name = "Gemma 2 9B IT", ProviderName = Name, IsAvailable = true },
-            new() { Id = "Qwen/Qwen2.5-7B-Instruct", Name = "Qwen 2.5 7B Instruct", ProviderName = Name, IsAvailable = true },
-            new() { Id = "HuggingFaceH4/zephyr-7b-beta", Name = "Zephyr 7B Beta", ProviderName = Name, IsAvailable = true },
         };
 
         stopwatch.Stop();

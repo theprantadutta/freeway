@@ -11,6 +11,7 @@ public class ProviderOrchestrator : IProviderOrchestrator
     private readonly IProviderBenchmarkCache _benchmarkCache;
     private readonly IProviderModelCache _providerModelCache;
     private readonly IModelCacheService _modelCacheService;
+    private readonly IModelCooldownCache _cooldown;
     private readonly ILogger<ProviderOrchestrator> _logger;
 
     // Retry configuration
@@ -22,12 +23,14 @@ public class ProviderOrchestrator : IProviderOrchestrator
         IProviderBenchmarkCache benchmarkCache,
         IProviderModelCache providerModelCache,
         IModelCacheService modelCacheService,
+        IModelCooldownCache cooldown,
         ILogger<ProviderOrchestrator> logger)
     {
         _providers = providers;
         _benchmarkCache = benchmarkCache;
         _providerModelCache = providerModelCache;
         _modelCacheService = modelCacheService;
+        _cooldown = cooldown;
         _logger = logger;
     }
 
@@ -97,6 +100,12 @@ public class ProviderOrchestrator : IProviderOrchestrator
                 continue;
             }
 
+            if (_cooldown.IsFreeParked(providerName, modelId))
+            {
+                errors.Add($"{provider.DisplayName}: rate limited, skipped until its limit resets");
+                continue;
+            }
+
             _logger.LogDebug("Using model {Model} for {Provider}", modelId, providerName);
             var attempt = await TryProviderWithRetryAsync(provider, modelId, call, outcome, cancellationToken);
             var result = outcome(attempt);
@@ -105,6 +114,7 @@ public class ProviderOrchestrator : IProviderOrchestrator
             {
                 _logger.LogInformation("Request succeeded with {Provider} using model {Model}", providerName, modelId);
                 _benchmarkCache.AddBenchmarkResult(providerName, result.ResponseTimeMs, true);
+                _cooldown.ClearFree(providerName, modelId);
 
                 // These are the providers' own free tiers, billed in quota rather than
                 // money. Recording that explicitly keeps a real zero distinguishable
@@ -115,7 +125,13 @@ public class ProviderOrchestrator : IProviderOrchestrator
             }
 
             errors.Add($"{provider.DisplayName}: {result.ErrorMessage}");
-            _benchmarkCache.AddBenchmarkResult(providerName, result.ResponseTimeMs, false);
+
+            // A used-up quota is not poor health. Counting it would keep the provider at
+            // the back of the ranking long after the quota has reset.
+            if (result.HttpStatusCode == 429)
+                _cooldown.ParkFree(providerName, modelId, result.RateLimit);
+            else
+                _benchmarkCache.AddBenchmarkResult(providerName, result.ResponseTimeMs, false);
         }
 
         // Last free rung: OpenRouter's own zero-cost models. These are fetched and
@@ -125,8 +141,16 @@ public class ProviderOrchestrator : IProviderOrchestrator
         // decorative, and threw away a couple of dozen usable free models.
         if (providersDict.TryGetValue("openrouter", out var openRouter) && openRouter.IsEnabled)
         {
-            foreach (var candidate in BuildOpenRouterFreeCandidates())
+            var candidates = BuildOpenRouterFreeCandidates();
+            if (candidates.Count == 0)
+                errors.Add("openrouter: no free model is available right now");
+
+            foreach (var candidate in candidates)
             {
+                // The one before may have used up the allowance they all share.
+                if (_cooldown.IsFreeParked(openRouter.Name, candidate.Id))
+                    continue;
+
                 _logger.LogDebug("Trying OpenRouter free model {Model}", candidate.Id);
                 var attempt = await TryProviderWithRetryAsync(
                     openRouter, candidate.Id, call, outcome, cancellationToken);
@@ -136,6 +160,7 @@ public class ProviderOrchestrator : IProviderOrchestrator
                 {
                     _logger.LogInformation(
                         "Request succeeded with OpenRouter free model {Model}", candidate.Id);
+                    _cooldown.ClearFree(openRouter.Name, candidate.Id);
 
                     // If OpenRouter reported what it billed, keep that: it should be
                     // zero here, and if it ever is not, that must be visible rather
@@ -152,6 +177,8 @@ public class ProviderOrchestrator : IProviderOrchestrator
                 }
 
                 errors.Add($"openrouter/{candidate.Id}: {result.ErrorMessage}");
+                if (result.HttpStatusCode == 429)
+                    _cooldown.ParkFree(openRouter.Name, candidate.Id, result.RateLimit);
             }
         }
 
@@ -198,6 +225,11 @@ public class ProviderOrchestrator : IProviderOrchestrator
         {
             if (model is null || string.IsNullOrEmpty(model.Id)) return;
             if (!IsGenuinelyFree(model)) return;
+
+            // Ranked by context length, so a single-purpose or music model with a huge
+            // window would otherwise sit at the front.
+            if (!model.IsGeneralChat) return;
+            if (_cooldown.IsFreeParked("openrouter", model.Id)) return;
             if (!seen.Add(model.Id)) return;
             candidates.Add(model);
         }
@@ -206,10 +238,6 @@ public class ProviderOrchestrator : IProviderOrchestrator
         foreach (var model in _modelCacheService.GetFreeModels())
         {
             if (candidates.Count >= limit) break;
-
-            // Ranked by context length, so a single-purpose model with a huge window
-            // would otherwise sit at the front. The selected model above is taken as is.
-            if (!model.IsGeneralChat) continue;
             Add(model);
         }
 

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Freeway.Infrastructure.Providers;
@@ -56,7 +57,8 @@ public class MistralProvider : BaseAiProvider, IModelFetcher
                 return CreateErrorResult(
                     $"Mistral API error: {response.StatusCode}",
                     (int)stopwatch.ElapsedMilliseconds,
-                    (int)response.StatusCode);
+                    (int)response.StatusCode,
+                    RateLimitHints.Read(response, responseContent));
             }
 
             var mistralResponse = JsonSerializer.Deserialize<MistralResponse>(responseContent, JsonOptions);

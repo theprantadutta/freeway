@@ -92,6 +92,7 @@ public static class DependencyInjection
 
         // Register orchestrator
         services.AddScoped<IProviderOrchestrator, ProviderOrchestrator>();
+        services.AddScoped<IFreeLaneQuota, FreeLaneQuota>();
 
         // Register background job services
         services.AddScoped<IBackgroundJobService, BackgroundJobService>();

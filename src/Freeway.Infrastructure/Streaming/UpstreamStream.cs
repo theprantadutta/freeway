@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Freeway.Infrastructure.Streaming;
@@ -36,6 +37,7 @@ internal static class UpstreamStream
 
         var status = response.StatusCode;
         var body = "";
+        RateLimitHint? rateLimit;
         try
         {
             body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -46,11 +48,12 @@ internal static class UpstreamStream
         }
         finally
         {
+            rateLimit = RateLimitHints.Read(response, body);
             response.Dispose();
         }
 
         logger.LogError("{Label} API error: {StatusCode} - {Content}", label, status, body);
-        throw new ChatCompletionStreamException($"{label} API error: {status}", (int)status);
+        throw new ChatCompletionStreamException($"{label} API error: {status}", (int)status) { RateLimit = rateLimit };
     }
 
     /// <summary>

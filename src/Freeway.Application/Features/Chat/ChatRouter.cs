@@ -67,6 +67,7 @@ public sealed class ChatRouter
     private readonly IModelCooldownCache _modelCooldownCache;
     private readonly ILocalClaudeService _localClaude;
     private readonly IAnthropicCreditService _credit;
+    private readonly IFreeLaneQuota _freeQuota;
     private readonly ILogger<ChatRouter> _logger;
 
     public ChatRouter(
@@ -75,6 +76,7 @@ public sealed class ChatRouter
         IModelCooldownCache modelCooldownCache,
         ILocalClaudeService localClaude,
         IAnthropicCreditService credit,
+        IFreeLaneQuota freeQuota,
         ILogger<ChatRouter> logger)
     {
         _modelCacheService = modelCacheService;
@@ -82,6 +84,7 @@ public sealed class ChatRouter
         _modelCooldownCache = modelCooldownCache;
         _localClaude = localClaude;
         _credit = credit;
+        _freeQuota = freeQuota;
         _logger = logger;
     }
 
@@ -136,6 +139,11 @@ public sealed class ChatRouter
         // Use orchestrator for "free" requests, direct OpenRouter for "paid" or specific models
         if (request.Model.Equals("free", StringComparison.OrdinalIgnoreCase))
         {
+            if (await _freeQuota.LimitReachedAsync(request.ProjectId) is { } limit)
+            {
+                return Refuse<T>(limit, 429);
+            }
+
             // Use multi-provider orchestrator with smart fallback
             var free = await backends.Free();
             return Finish(backends, free, new ChatRoute(null, "free", null, null, [], false), failureStatus: 502);
@@ -168,6 +176,13 @@ public sealed class ChatRouter
         if (resolved.Error != null)
         {
             return Refuse<T>(resolved.Error, 400);
+        }
+
+        // A free model asked for by name spends the same shared quota as the free lane.
+        if (resolved.ModelType == "free" &&
+            await _freeQuota.LimitReachedAsync(request.ProjectId) is { } freeLimit)
+        {
+            return Refuse<T>(freeLimit, 429);
         }
 
         var modelType = resolved.ModelType;

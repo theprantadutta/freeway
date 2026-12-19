@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Freeway.Infrastructure.Streaming;
 using Microsoft.Extensions.Logging;
 
@@ -26,7 +27,7 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
     public override string Name => "gemini";
     public override string DisplayName => "Google Gemini";
     public override bool IsFreeProvider => true;
-    public override string DefaultModelId => "gemini-2.0-flash-exp";
+    public override string DefaultModelId => "gemini-2.5-flash";
     protected override string ApiKey => _apiKey;
 
     public GeminiProvider(HttpClient httpClient, ILogger<GeminiProvider> logger) : base(httpClient, logger)
@@ -63,7 +64,8 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
                 return CreateErrorResult(
                     $"Gemini API error: {response.StatusCode}",
                     (int)stopwatch.ElapsedMilliseconds,
-                    (int)response.StatusCode);
+                    (int)response.StatusCode,
+                    RateLimitHints.Read(response, responseContent));
             }
 
             var geminiResponse = JsonSerializer.Deserialize<GeminiResponse>(responseContent, JsonOptions);

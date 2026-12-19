@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Freeway.Infrastructure.Providers;
@@ -66,7 +67,8 @@ public class OpenRouterProvider : BaseAiProvider, IModelFetcher
                 return CreateErrorResult(
                     $"OpenRouter API error: {response.StatusCode}",
                     (int)stopwatch.ElapsedMilliseconds,
-                    (int)response.StatusCode);
+                    (int)response.StatusCode,
+                    RateLimitHints.Read(response, responseContent));
             }
 
             var openRouterResponse = JsonSerializer.Deserialize<OpenRouterChatResponse>(responseContent, JsonOptions);

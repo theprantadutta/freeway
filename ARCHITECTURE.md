@@ -414,13 +414,13 @@ model="free" request:
 
   ┌───────────────────────────────────────────────────────────┐
   │ Try #1: Gemini (highest ranked)                           │
-  │   └─► 429 Rate Limited → SKIP immediately                 │
+  │   └─► 429 Rate Limited → SKIP until its limit resets      │
   │                                                           │
   │ Try #2: Groq (next in rank)                               │
   │   └─► 500 Server Error → RETRY (500ms, 1000ms delays)     │
   │   └─► Still failing → move to next                        │
   │                                                           │
-  │ Try #3: Mistral / Cohere / HuggingFace                    │
+  │ Try #3: Mistral / Cohere                                  │
   │   └─► SUCCESS → Return result, update benchmark           │
   │        cost 0, cost_source "free_tier"                    │
   │                                                           │
@@ -503,17 +503,23 @@ Configured via `OPENROUTER_PROVIDER_SORT`, `OPENROUTER_ALLOW_FALLBACKS`,
 | Groq | yes | `api.groq.com/openai/v1` | Groq's free tier |
 | Mistral | yes | `api.mistral.ai/v1` | Mistral's free tier |
 | Cohere | yes | `api.cohere.com` | Cohere's trial tier |
-| HuggingFace | yes | `api-inference.huggingface.co` | HuggingFace's free tier |
+| HuggingFace | **no** | `router.huggingface.co/v1` | Prepaid credit; free accounts get none |
 | OpenAI | **no** | `api.openai.com/v1` | Billed per token |
 | OpenRouter | zero-cost models only | `openrouter.ai/api/v1` | Billed per token |
 
 `IsFreeProvider` decides whether a provider may serve a `model:"free"` request.
 OpenAI was previously flagged `true`, which meant a free request could land on a
-billed OpenAI call. It is now `false`.
+billed OpenAI call. It is now `false`. HuggingFace is `false` too, since it ended its
+free tier.
 
 OpenRouter is not a free provider either, but the free lane may use its zero-cost
 models as a last rung — each one re-checked for a zero price immediately before it
-is called.
+is called, and only models whose output is text alone (a music model such as
+`google/lyria-4` has zero token prices but bills per song).
+
+A provider that returns `429` is parked in `ModelCooldownCache` (keys prefixed `free:`)
+until the time it gave, and the benchmark job tests the model the lane really uses.
+`FreeLaneQuota` limits how many free requests each project gets per day.
 
 ---
 

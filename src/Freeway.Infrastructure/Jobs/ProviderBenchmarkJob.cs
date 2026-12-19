@@ -1,5 +1,6 @@
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -15,6 +16,8 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IEnumerable<IAiProvider> _providers;
     private readonly IProviderBenchmarkCache _benchmarkCache;
+    private readonly IProviderModelCache _providerModelCache;
+    private readonly IModelCooldownCache _cooldown;
     private readonly ILogger<ProviderBenchmarkJob> _logger;
 
     private static readonly List<ChatMessage> TestMessages =
@@ -32,11 +35,15 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
         IServiceScopeFactory scopeFactory,
         IEnumerable<IAiProvider> providers,
         IProviderBenchmarkCache benchmarkCache,
+        IProviderModelCache providerModelCache,
+        IModelCooldownCache cooldown,
         ILogger<ProviderBenchmarkJob> logger)
     {
         _scopeFactory = scopeFactory;
         _providers = providers;
         _benchmarkCache = benchmarkCache;
+        _providerModelCache = providerModelCache;
+        _cooldown = cooldown;
         _logger = logger;
     }
 
@@ -60,13 +67,23 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
                 continue;
             }
 
+            // The model the free lane really uses. A fixed one says nothing about the lane
+            // once the provider retires it, and fails every check from then on.
+            var modelId = _providerModelCache.GetBestModelId(provider.Name) ?? provider.DefaultModelId;
+
+            if (_cooldown.IsFreeParked(provider.Name, modelId))
+            {
+                _logger.LogInformation("Skipping {Provider}: waiting for its rate limit to reset", provider.Name);
+                continue;
+            }
+
             try
             {
                 _logger.LogInformation("Benchmarking {Provider} ({Model})...",
-                    provider.DisplayName, provider.DefaultModelId);
+                    provider.DisplayName, modelId);
 
                 var result = await provider.CreateChatCompletionAsync(
-                    provider.DefaultModelId,
+                    modelId,
                     TestMessages,
                     TestOptions,
                     CancellationToken.None);
@@ -75,7 +92,7 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
                 {
                     Id = Guid.NewGuid(),
                     ProviderName = provider.Name,
-                    ModelId = provider.DefaultModelId,
+                    ModelId = modelId,
                     ResponseTimeMs = result.ResponseTimeMs,
                     Success = result.Success,
                     ErrorMessage = result.ErrorMessage,
@@ -85,8 +102,11 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
 
                 results.Add(benchmark);
 
-                // Update in-memory cache immediately
-                _benchmarkCache.AddBenchmarkResult(provider.Name, result.ResponseTimeMs, result.Success);
+                // Update in-memory cache immediately. A used-up quota is not poor health.
+                if (result.HttpStatusCode == 429)
+                    _cooldown.ParkFree(provider.Name, modelId, result.RateLimit);
+                else
+                    _benchmarkCache.AddBenchmarkResult(provider.Name, result.ResponseTimeMs, result.Success);
 
                 if (result.Success)
                 {
@@ -107,7 +127,7 @@ public class ProviderBenchmarkJob : IProviderBenchmarkJob
                 {
                     Id = Guid.NewGuid(),
                     ProviderName = provider.Name,
-                    ModelId = provider.DefaultModelId,
+                    ModelId = modelId,
                     ResponseTimeMs = 0,
                     Success = false,
                     ErrorMessage = ex.Message,

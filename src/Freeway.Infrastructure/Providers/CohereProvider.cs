@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Freeway.Domain.Entities;
 using Freeway.Domain.Interfaces;
+using Freeway.Infrastructure.Services;
 using Freeway.Infrastructure.Streaming;
 using Microsoft.Extensions.Logging;
 
@@ -18,7 +19,7 @@ public class CohereProvider : BaseAiProvider, IModelFetcher
     public override string Name => "cohere";
     public override string DisplayName => "Cohere";
     public override bool IsFreeProvider => true;
-    public override string DefaultModelId => "command-r";
+    public override string DefaultModelId => "command-a-plus-05-2026";
     protected override string ApiKey => _apiKey;
 
     public CohereProvider(HttpClient httpClient, ILogger<CohereProvider> logger) : base(httpClient, logger)
@@ -58,7 +59,8 @@ public class CohereProvider : BaseAiProvider, IModelFetcher
                 return CreateErrorResult(
                     $"Cohere API error: {response.StatusCode}",
                     (int)stopwatch.ElapsedMilliseconds,
-                    (int)response.StatusCode);
+                    (int)response.StatusCode,
+                    RateLimitHints.Read(response, responseContent));
             }
 
             var cohereResponse = JsonSerializer.Deserialize<CohereResponse>(responseContent, JsonOptions);

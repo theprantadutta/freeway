@@ -151,6 +151,9 @@ public class ChatCompletionResult
     public string? ErrorMessage { get; set; }
     public int ResponseTimeMs { get; set; }
     public int? HttpStatusCode { get; set; }
+
+    /// <summary>What the upstream said about its limit, on a 429.</summary>
+    public RateLimitHint? RateLimit { get; set; }
     public string? ProviderName { get; set; }
 }
 

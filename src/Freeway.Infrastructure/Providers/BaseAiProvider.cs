@@ -110,7 +110,11 @@ public abstract class BaseAiProvider : IAiProvider
                 cancellationToken));
     }
 
-    protected ChatCompletionResult CreateErrorResult(string errorMessage, int responseTimeMs, int? httpStatusCode = null)
+    protected ChatCompletionResult CreateErrorResult(
+        string errorMessage,
+        int responseTimeMs,
+        int? httpStatusCode = null,
+        RateLimitHint? rateLimit = null)
     {
         return new ChatCompletionResult
         {
@@ -118,6 +122,7 @@ public abstract class BaseAiProvider : IAiProvider
             ErrorMessage = errorMessage,
             ResponseTimeMs = responseTimeMs,
             HttpStatusCode = httpStatusCode,
+            RateLimit = rateLimit,
             ProviderName = Name
         };
     }

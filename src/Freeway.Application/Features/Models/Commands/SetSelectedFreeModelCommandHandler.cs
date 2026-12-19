@@ -23,6 +23,12 @@ public class SetSelectedFreeModelCommandHandler : IRequestHandler<SetSelectedFre
             return Task.FromResult(Result<SetModelResponseDto>.NotFound($"Free model '{request.ModelId}' not found"));
         }
 
+        if (!model.IsGeneralChat)
+        {
+            return Task.FromResult(Result<SetModelResponseDto>.Failure(
+                $"'{request.ModelId}' is not a chat model, so it cannot serve the free lane"));
+        }
+
         _modelCacheService.SetSelectedFreeModel(request.ModelId);
 
         return Task.FromResult(Result<SetModelResponseDto>.Success(new SetModelResponseDto

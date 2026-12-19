@@ -28,6 +28,9 @@ public sealed class ChatCompletionStreamException : Exception
 {
     public int? StatusCode { get; }
 
+    /// <summary>When to try again, if the upstream refused with a 429.</summary>
+    public RateLimitHint? RateLimit { get; init; }
+
     public ChatCompletionStreamException(string message, int? statusCode = null) : base(message)
     {
         StatusCode = statusCode;
@@ -299,6 +302,7 @@ public sealed class ChatCompletionStream : IAsyncDisposable
     private static void RecordFailure(ChatCompletionResult result, Exception ex)
     {
         result.Success = false;
+        result.RateLimit = (ex as ChatCompletionStreamException)?.RateLimit;
         (result.ErrorMessage, result.HttpStatusCode) = ex switch
         {
             ChatCompletionStreamException s => (s.Message, s.StatusCode),

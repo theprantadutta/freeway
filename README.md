@@ -551,7 +551,7 @@ Environment variables (see `.env.example`):
 | `GROQ_API_KEY` | No | Groq API key (for fallback) |
 | `MISTRAL_API_KEY` | No | Mistral API key (for fallback) |
 | `COHERE_API_KEY` | No | Cohere API key (for fallback) |
-| `HUGGINGFACE_API_KEY` | No | HuggingFace API key (for fallback) |
+| `HUGGINGFACE_API_KEY` | No | HuggingFace API key. Not used by the free lane: HuggingFace ended its free tier |
 | `PAID_FALLBACK_COUNT` | No | Backup models to try after the primary for `paid`/`image` requests (default: 3) |
 | `PAID_TIER_LOW_MAX` | No | Upper bound of the `paid:low` price band, combined USD/Mtok (default: 1.0) |
 | `PAID_TIER_MODERATE_MAX` | No | Upper bound of the `paid:moderate` price band, combined USD/Mtok (default: 10.0) |
@@ -596,6 +596,8 @@ Environment variables (see `.env.example`):
 | `ALERT_OPENROUTER_KEY_EXPIRY_DAYS` | No | Warn this many days before key expiry (default: 14) |
 | `CREDENTIAL_ALERTS_ENABLED` | No | Alert when any provider rejects its API key (default: true) |
 | `FREE_LANE_OPENROUTER_COUNT` | No | Zero-cost OpenRouter models the free lane may try (default: 3, 0 disables) |
+| `FREE_LANE_DAILY_LIMIT` | No | Free requests each project may have answered per day, UTC (default: 300, 0 = no limit). Past it, free requests get a `429` |
+| `FREE_LANE_PROJECT_LIMITS` | No | Per-project override by name or id, e.g. `atlas:100,quotely:50`. 0 keeps a project out of the free lane |
 | `ANTHROPIC_API_KEY` | No | Claude API key from a workspace with a spend limit. Setting it turns the credit on for the paid lanes |
 | `ANTHROPIC_CREDIT_ENABLED` | No | Turn the credit off without removing the key (default: true) |
 | `ANTHROPIC_CREDIT_MONTHLY_USD` | No | The monthly grant (default: 100) |
@@ -1550,7 +1552,7 @@ Every request records what it cost and **where that figure came from**, in
 |---------------|---------|
 | `provider` | The amount the upstream actually billed. Authoritative |
 | `subscription` | Served by local Claude Code. Nothing billed; `avoided_cost_usd` holds the list price that was not paid |
-| `free_tier` | Served by a provider's own free tier (Groq, Gemini, Mistral, Cohere, HuggingFace). Genuinely zero |
+| `free_tier` | Served by a provider's own free tier (Groq, Gemini, Mistral, Cohere). Genuinely zero |
 | `estimated` | Tokens multiplied by a cached catalog price. Approximate |
 | `backfilled` | Re-costed after the fact at catalog prices. Approximate |
 | `legacy` | Written before cost accounting was fixed. Under-reported |
@@ -1571,17 +1573,27 @@ request billed `$0.00000036` where the cached-price estimate gave `$0.00000025` 
 
 In order, stopping at the first success:
 
-1. Direct free-tier providers (Groq, Gemini, Mistral, Cohere, HuggingFace), in
+1. Direct free-tier providers (Groq, Gemini, Mistral, Cohere), in
    benchmark-ranked order
 2. OpenRouter's own zero-cost models, selected model first then by rank, up to
    `FREE_LANE_OPENROUTER_COUNT`
 3. `503` — never a paid model
 
+A provider that answers `429` is skipped until its limit resets, using the time it gives
+(Gemini, Groq and OpenRouter say). Without one the wait starts at
+`MODEL_COOLDOWN_SECONDS` and doubles up to an hour. OpenRouter's daily allowance covers
+all its free models, so using it up skips that whole step. Paid lanes are not affected.
+
+The free quotas are shared by every project, so each project also has a daily limit of
+its own (`FREE_LANE_DAILY_LIMIT`). Only answered requests count.
+
 Step 2 exists because those models were being fetched, ranked and shown on the
 dashboard while being unreachable: the orchestrator only considered providers flagged
 `IsFreeProvider`, and OpenRouter is not one. The "selected free model" was decorative.
 Each candidate is re-checked for having a zero price before it is called, so this rung
-cannot produce a charge whatever the catalog says.
+cannot produce a charge whatever the catalog says. It must also answer in text alone,
+by OpenRouter's modality data: music models such as `google/lyria-4` list zero token
+prices and a huge context, but bill per song and cannot hold a chat.
 
 ### Why `free` never falls back to paid
 
@@ -1594,7 +1606,8 @@ A lane called `free` must never produce a bill. Callers that want a paid model o
 failure ask for one explicitly with `paid` or `paid:<tier>`.
 
 `OpenAiProvider` is likewise **not** treated as a free provider — OpenAI bills per
-token, so it must never sit in the free lane's rotation.
+token, so it must never sit in the free lane's rotation. Nor is `HuggingFaceProvider`:
+free HuggingFace accounts no longer get any credit, and every call is billed.
 
 ## Tech Stack
 

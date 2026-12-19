@@ -120,7 +120,7 @@ public class ModelCacheService : IModelCacheService
     {
         lock (_lock)
         {
-            var model = _freeModels.FirstOrDefault(m => m.Id == modelId);
+            var model = _freeModels.FirstOrDefault(m => m.Id == modelId && m.IsGeneralChat);
             if (model != null)
             {
                 _selectedFreeModel = model;
@@ -204,7 +204,9 @@ public class ModelCacheService : IModelCacheService
                     PromptPrice = model.Pricing.Prompt,
                     CompletionPrice = model.Pricing.Completion,
                     IsFree = isFree,
-                    IsGeneralChat = IsGeneralChat(model)
+                    // The text-only rule is for the free lane alone: a music model prices its
+                    // tokens at zero and bills per song, so only there does it pass for free.
+                    IsGeneralChat = IsGeneralChat(model) && (!isFree || AnswersInTextOnly(model))
                 };
 
                 if (isFree)
@@ -265,10 +267,12 @@ public class ModelCacheService : IModelCacheService
                 _imageModels = imageModels;
                 _lastUpdated = DateTime.UtcNow;
 
-                // Auto-select best free model (largest context)
-                if (_selectedFreeModel == null || !freeModels.Any(m => m.Id == _selectedFreeModel.Id))
+                // Auto-select best free model (largest context) that can hold a conversation.
+                // A selection that is gone, or turns out not to chat, is replaced.
+                if (_selectedFreeModel == null ||
+                    !freeModels.Any(m => m.Id == _selectedFreeModel.Id && m.IsGeneralChat))
                 {
-                    _selectedFreeModel = freeModels.FirstOrDefault(m => m.IsGeneralChat) ?? freeModels.FirstOrDefault();
+                    _selectedFreeModel = freeModels.FirstOrDefault(m => m.IsGeneralChat);
                     if (_selectedFreeModel != null)
                     {
                         _logger.LogInformation("Auto-selected best free model: {ModelId} (context: {Context})",
@@ -412,6 +416,22 @@ public class ModelCacheService : IModelCacheService
     private static bool IsGeneralChat(OpenRouterModel model) =>
         model.SupportedParameters is null ||
         model.SupportedParameters.Any(GeneralChatParameters.Contains);
+
+    /// <summary>
+    /// Whether a model replies with text and nothing else, from its catalog modality
+    /// ("text+image->text"). Containing text is not enough: google/lyria-4 is
+    /// "text+audio->text+audio" and answers a chat with a song. A model without a
+    /// modality is kept, so an omission upstream can never empty the lane.
+    /// </summary>
+    private static bool AnswersInTextOnly(OpenRouterModel model)
+    {
+        var modality = model.Architecture?.Modality;
+        if (string.IsNullOrWhiteSpace(modality)) return true;
+
+        var arrow = modality.LastIndexOf("->", StringComparison.Ordinal);
+        var output = arrow < 0 ? modality : modality[(arrow + 2)..];
+        return output.Trim().Equals("text", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsFreeModel(OpenRouterModel model)
     {
