@@ -5,7 +5,7 @@ A multi-provider AI Gateway with project management, usage tracking, analytics, 
 ## Overview
 
 Freeway is a full-featured AI Gateway built with .NET 10 that:
-- Proxies chat completion requests to multiple AI providers (OpenRouter, OpenAI, Gemini, Groq, Mistral, Cohere, HuggingFace), as one JSON reply or streamed token by token
+- Proxies chat completion requests to multiple AI providers (OpenRouter, OpenAI, Gemini, Groq, HuggingFace), as one JSON reply or streamed token by token
 - Speaks the OpenAI API: any OpenAI SDK works against it by changing the base URL and key
 - Manages projects with individual API keys
 - Tracks usage, costs, and analytics per project
@@ -292,9 +292,8 @@ a whole one.
 | backend | how |
 |---|---|
 | OpenRouter (every paid tier, specific models, the free lane's OpenRouter rung) | native, token by token, with the billed cost on the final chunk |
-| Groq, Mistral, OpenAI, HuggingFace | native (OpenAI wire format) |
+| Groq, OpenAI, HuggingFace | native (OpenAI wire format) |
 | Gemini | native (`streamGenerateContent?alt=sse`) |
-| Cohere | native (v1 chat event stream) |
 | Local Claude Code | native, via the bridge (`--output-format stream-json`) |
 
 A backend that cannot stream would be replayed as a single chunk rather than refused,
@@ -549,8 +548,6 @@ Environment variables (see `.env.example`):
 | `OPENAI_API_KEY` | No | OpenAI API key (for fallback) |
 | `GEMINI_API_KEY` | No | Google Gemini API key (for fallback) |
 | `GROQ_API_KEY` | No | Groq API key (for fallback) |
-| `MISTRAL_API_KEY` | No | Mistral API key (for fallback) |
-| `COHERE_API_KEY` | No | Cohere API key (for fallback) |
 | `HUGGINGFACE_API_KEY` | No | HuggingFace API key. Not used by the free lane: HuggingFace ended its free tier |
 | `PAID_FALLBACK_COUNT` | No | Backup models to try after the primary for `paid`/`image` requests (default: 3) |
 | `PAID_TIER_LOW_MAX` | No | Upper bound of the `paid:low` price band, combined USD/Mtok (default: 1.0) |
@@ -1552,7 +1549,7 @@ Every request records what it cost and **where that figure came from**, in
 |---------------|---------|
 | `provider` | The amount the upstream actually billed. Authoritative |
 | `subscription` | Served by local Claude Code. Nothing billed; `avoided_cost_usd` holds the list price that was not paid |
-| `free_tier` | Served by a provider's own free tier (Groq, Gemini, Mistral, Cohere). Genuinely zero |
+| `free_tier` | Served by a provider's own free tier (Groq, Gemini). Genuinely zero |
 | `estimated` | Tokens multiplied by a cached catalog price. Approximate |
 | `backfilled` | Re-costed after the fact at catalog prices. Approximate |
 | `legacy` | Written before cost accounting was fixed. Under-reported |
@@ -1573,7 +1570,7 @@ request billed `$0.00000036` where the cached-price estimate gave `$0.00000025` 
 
 In order, stopping at the first success:
 
-1. Direct free-tier providers (Groq, Gemini, Mistral, Cohere), in
+1. Direct free-tier providers (Groq, Gemini), in
    benchmark-ranked order
 2. OpenRouter's own zero-cost models, selected model first then by rank, up to
    `FREE_LANE_OPENROUTER_COUNT`

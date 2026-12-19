@@ -22,14 +22,14 @@ public class FreeLaneQuotaTests
         """{"error":{"message":"Request too large for model `qwen/qwen3.8-27b` on output tokens per minute (OTPM): Limit 1000, Requested 1400."}}""";
     private const string GeminiDaily =
         """{"error":{"code":429,"message":"You exceeded your current quota.\nPlease retry in 7h59m33.5s."}}""";
-    private const string Mistral = """{"object":"error","message":"Rate limit exceeded","code":"1300"}""";
+    private const string NoRetryTime = """{"object":"error","message":"Rate limit exceeded","code":"1300"}""";
 
     [Theory]
     [InlineData(GroqDaily, 864.0)]
     [InlineData(GroqTooLarge, 0.0)]
     [InlineData(GeminiDaily, 28773.5)]
     [InlineData("""{"message":"try again in 250ms"}""", 0.25)]
-    [InlineData(Mistral, null)]
+    [InlineData(NoRetryTime, null)]
     public async Task The_retry_time_is_read_from_the_error(string body, double? seconds)
     {
         var handler = new StubHandler(_ => Json(HttpStatusCode.TooManyRequests, body));
@@ -48,7 +48,7 @@ public class FreeLaneQuotaTests
     {
         var result = await Groq(new StubHandler(_ =>
         {
-            var response = Json(HttpStatusCode.TooManyRequests, Mistral);
+            var response = Json(HttpStatusCode.TooManyRequests, NoRetryTime);
             response.Headers.TryAddWithoutValidation("Retry-After", "90");
             return response;
         })).CreateChatCompletionAsync("m", Hello);

@@ -45,9 +45,7 @@ public static class DependencyInjection
         services.AddHttpClient<GeminiProvider>();
         services.AddHttpClient<GroqProvider>();
         services.AddHttpClient<OpenAiProvider>();
-        services.AddHttpClient<CohereProvider>();
         services.AddHttpClient<HuggingFaceProvider>();
-        services.AddHttpClient<MistralProvider>();
         services.AddHttpClient<OpenRouterProvider>();
 
         // Register all providers as IAiProvider
@@ -61,14 +59,8 @@ public static class DependencyInjection
             ActivatorUtilities.CreateInstance<OpenAiProvider>(sp,
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenAiProvider))));
         services.AddSingleton<IAiProvider>(sp =>
-            ActivatorUtilities.CreateInstance<CohereProvider>(sp,
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(CohereProvider))));
-        services.AddSingleton<IAiProvider>(sp =>
             ActivatorUtilities.CreateInstance<HuggingFaceProvider>(sp,
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(HuggingFaceProvider))));
-        services.AddSingleton<IAiProvider>(sp =>
-            ActivatorUtilities.CreateInstance<MistralProvider>(sp,
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(MistralProvider))));
         services.AddSingleton<IAiProvider>(sp =>
             ActivatorUtilities.CreateInstance<OpenRouterProvider>(sp,
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(OpenRouterProvider))));

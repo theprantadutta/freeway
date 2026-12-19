@@ -38,7 +38,7 @@ export const BACKENDS: Record<BackendKey, Backend> = {
     label: "Free providers",
     icon: Gift,
     billed: false,
-    blurb: "Groq, Gemini, Mistral and OpenRouter's free models.",
+    blurb: "Groq, Gemini and OpenRouter's free models.",
   },
   openrouter: {
     key: "openrouter",

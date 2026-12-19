@@ -5,7 +5,7 @@ namespace Freeway.Domain.Interfaces;
 public interface IAiProvider
 {
     /// <summary>
-    /// Unique provider name (e.g., "gemini", "groq", "cohere", "huggingface", "mistral", "openrouter")
+    /// Unique provider name (e.g., "gemini", "groq", "huggingface", "openai", "openrouter")
     /// </summary>
     string Name { get; }
 

@@ -7,8 +7,8 @@ namespace Freeway.Infrastructure.Streaming;
 
 /// <summary>
 /// Reads an OpenAI-format chat stream: "data: {chat.completion.chunk}" events ending
-/// in "data: [DONE]". OpenRouter, Groq, Mistral, OpenAI and HuggingFace all speak it,
-/// each with its own small additions, which are picked up here rather than in five
+/// in "data: [DONE]". OpenRouter, Groq, OpenAI and HuggingFace all speak it,
+/// each with its own small additions, which are picked up here rather than in four
 /// near-identical parsers.
 /// </summary>
 internal static class OpenAiChunkStream

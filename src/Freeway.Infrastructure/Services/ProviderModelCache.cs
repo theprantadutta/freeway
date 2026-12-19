@@ -339,23 +339,6 @@ public class ProviderModelCache : IProviderModelCache
                 var id when id.Contains("gemma") => 60,
                 _ => 0
             },
-            "mistral" => modelId switch
-            {
-                var id when id.Contains("mistral-large") => 100,
-                var id when id.Contains("mistral-medium") => 80,
-                var id when id.Contains("mistral-small") => 60,
-                var id when id.Contains("mixtral") => 70,
-                var id when id.Contains("codestral") => 50,
-                _ => 0
-            },
-            "cohere" => modelId switch
-            {
-                var id when id.Contains("command-a") => 100,
-                var id when id.Contains("command-r-plus") => 90,
-                var id when id.Contains("command-r") => 80,
-                var id when id.Contains("command") => 60,
-                _ => 0
-            },
             "huggingface" => modelId switch
             {
                 var id when id.Contains("llama-3.2") => 100,

@@ -149,7 +149,7 @@ path; a streaming request shares phases 1-5 and differs from there, as described
 │  ┌─────────────────────────────────────────────────────────────────────┐  │
 │  │  PROVIDER RANKING (ProviderBenchmarkCache.cs)                       │  │
 │  │  ─────────────────────────────────────────────────────────────────  │  │
-│  │  Default order: gemini → groq → openai → mistral → cohere → hugging │  │
+│  │  Default order: gemini → groq → openai → huggingface                │  │
 │  │                                                                      │  │
 │  │  Score formula: (SuccessRate × 100) - (AvgResponseTimeMs / 100)     │  │
 │  │  └─► Updated after each request (line 77)                           │  │
@@ -323,9 +323,8 @@ After the commit, failures cannot be routed around. `ReadAllAsync` records them 
 | Backend | Implementation |
 |---|---|
 | OpenRouter (paid tiers, specific models) | `OpenRouterService.StreamChatCompletionAsync` → `OpenAiChunkStream` |
-| OpenRouter (free lane's zero-cost rung), Groq, Mistral, OpenAI, HuggingFace | `BaseAiProvider.StreamOpenAiCompatibleAsync` → `OpenAiChunkStream` |
+| OpenRouter (free lane's zero-cost rung), Groq, OpenAI, HuggingFace | `BaseAiProvider.StreamOpenAiCompatibleAsync` → `OpenAiChunkStream` |
 | Gemini | `GeminiProvider` — `streamGenerateContent?alt=sse` |
-| Cohere | `CohereProvider` — v1 chat NDJSON events (`stream-start`, `text-generation`, `stream-end`) |
 | Local Claude Code | `LocalClaudeService.StreamAsync` ← bridge NDJSON ← `claude --output-format stream-json` |
 | Anything else | `BaseAiProvider` default: the finished result replayed as one delta |
 
@@ -418,9 +417,6 @@ model="free" request:
   │                                                           │
   │ Try #2: Groq (next in rank)                               │
   │   └─► 500 Server Error → RETRY (500ms, 1000ms delays)     │
-  │   └─► Still failing → move to next                        │
-  │                                                           │
-  │ Try #3: Mistral / Cohere                                  │
   │   └─► SUCCESS → Return result, update benchmark           │
   │        cost 0, cost_source "free_tier"                    │
   │                                                           │
@@ -501,8 +497,6 @@ Configured via `OPENROUTER_PROVIDER_SORT`, `OPENROUTER_ALLOW_FALLBACKS`,
 |----------|-------------------|--------------|---------|
 | Gemini | yes | `generativelanguage.googleapis.com/v1beta` | Google's free tier |
 | Groq | yes | `api.groq.com/openai/v1` | Groq's free tier |
-| Mistral | yes | `api.mistral.ai/v1` | Mistral's free tier |
-| Cohere | yes | `api.cohere.com` | Cohere's trial tier |
 | HuggingFace | **no** | `router.huggingface.co/v1` | Prepaid credit; free accounts get none |
 | OpenAI | **no** | `api.openai.com/v1` | Billed per token |
 | OpenRouter | zero-cost models only | `openrouter.ai/api/v1` | Billed per token |
