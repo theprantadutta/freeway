@@ -1581,6 +1581,12 @@ A provider that answers `429` is skipped until its limit resets, using the time 
 `MODEL_COOLDOWN_SECONDS` and doubles up to an hour. OpenRouter's daily allowance covers
 all its free models, so using it up skips that whole step. Paid lanes are not affected.
 
+Free OpenRouter models are told to think as little as they allow (off, or their lowest
+effort, from OpenRouter's catalog), because thinking counts against `max_tokens` and
+often used all of it. A finished reply with no text counts as a failure, so the next model
+is tried, and a model that fails is rested for a while. A caller's own `reasoning.effort`
+is respected.
+
 The free quotas are shared by every project, so each project also has a daily limit of
 its own (`FREE_LANE_DAILY_LIMIT`). Only answered requests count.
 

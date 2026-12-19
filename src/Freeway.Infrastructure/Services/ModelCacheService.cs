@@ -206,7 +206,8 @@ public class ModelCacheService : IModelCacheService
                     IsFree = isFree,
                     // The text-only rule is for the free lane alone: a music model prices its
                     // tokens at zero and bills per song, so only there does it pass for free.
-                    IsGeneralChat = IsGeneralChat(model) && (!isFree || AnswersInTextOnly(model))
+                    IsGeneralChat = IsGeneralChat(model) && (!isFree || IsFreeLaneChat(model)),
+                    LeastReasoning = isFree ? LeastReasoning(model) : null
                 };
 
                 if (isFree)
@@ -431,6 +432,45 @@ public class ModelCacheService : IModelCacheService
         var arrow = modality.LastIndexOf("->", StringComparison.Ordinal);
         var output = arrow < 0 ? modality : modality[(arrow + 2)..];
         return output.Trim().Equals("text", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The extra rules for the free lane, where the model is picked for the caller. Besides
+    /// text-only output it rules out tool-callers, which fail any request without tools and
+    /// give themselves away by taking neither temperature nor top_p, and "~vendor/latest"
+    /// ids, which are second names for a model already listed.
+    /// </summary>
+    private static bool IsFreeLaneChat(OpenRouterModel model) =>
+        AnswersInTextOnly(model) &&
+        !model.Id.StartsWith('~') &&
+        (model.SupportedParameters is not { } parameters ||
+         parameters.Any(p => p.Equals("temperature", StringComparison.OrdinalIgnoreCase) ||
+                             p.Equals("top_p", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Off where the model allows it, otherwise its lowest effort. Left to themselves the
+    /// free models think at length, and the thinking counts against max_tokens: z-ai/glm-5.3
+    /// spent all 1400 that way and returned nothing in 1,881 of 1,999 replies.
+    /// </summary>
+    private static ReasoningOptions? LeastReasoning(OpenRouterModel model)
+    {
+        if (model.Reasoning is { Mandatory: false })
+        {
+            return new ReasoningOptions { Enabled = false };
+        }
+
+        if (model.Reasoning is null &&
+            model.SupportedParameters?.Contains("reasoning", StringComparer.OrdinalIgnoreCase) != true)
+        {
+            return null;
+        }
+
+        var efforts = model.Reasoning?.SupportedEfforts;
+        return new ReasoningOptions
+        {
+            Effort = new[] { "minimal", "low", "medium", "high" }
+                .FirstOrDefault(e => efforts?.Contains(e, StringComparer.OrdinalIgnoreCase) == true) ?? "low"
+        };
     }
 
     private static bool IsFreeModel(OpenRouterModel model)

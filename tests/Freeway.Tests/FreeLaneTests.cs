@@ -132,6 +132,89 @@ public class FreeLaneTests
         AssertRouterRequest(handler);
     }
 
+    [Fact]
+    public async Task Tool_callers_and_second_names_are_not_picked()
+    {
+        var toolCaller = Model("scaledown/toolcall:free", "text->text", 1_000_000);
+        toolCaller.SupportedParameters = ["tools", "tool_choice"];
+
+        var cache = await Loaded(
+            toolCaller, Model("~z-ai/glm-latest:free", "text->text", 900_000), Model("a/chat:free", "text->text", 1000));
+
+        Assert.Equal("a/chat:free", cache.GetSelectedFreeModel()?.Id);
+        Assert.Single(cache.GetFreeModels(), m => m.IsGeneralChat);
+    }
+
+    [Theory]
+    [InlineData(false, null, false, null)]
+    [InlineData(true, "max,high,low", null, "low")]
+    [InlineData(true, null, null, "low")]
+    [InlineData(true, "high,medium", null, "medium")]
+    public async Task A_free_model_thinks_as_little_as_it_allows(
+        bool mandatory, string? efforts, bool? enabled, string? effort)
+    {
+        var model = Model("a/chat:free", "text->text", 1000);
+        model.Reasoning = new OpenRouterReasoning { Mandatory = mandatory, SupportedEfforts = efforts?.Split(',').ToList() };
+
+        var least = (await Loaded(model)).GetSelectedFreeModel()!.LeastReasoning;
+
+        Assert.Equal(enabled, least?.Enabled);
+        Assert.Equal(effort, least?.Effort);
+    }
+
+    [Fact]
+    public async Task An_empty_reply_moves_on_to_the_next_model_and_rests_the_first()
+    {
+        var thinker = Model("a/thinker:free", "text->text", 2000);
+        thinker.Reasoning = new OpenRouterReasoning();
+        var openRouter = new FakeProvider
+        {
+            Answer = id => new ChatCompletionResult
+            {
+                Choices =
+                [
+                    new ChatCompletionChoice
+                    {
+                        Message = new ChatMessage { Role = "assistant", Content = id == "a/thinker:free" ? "" : "hello" },
+                        FinishReason = id == "a/thinker:free" ? "length" : "stop"
+                    }
+                ]
+            }
+        };
+        var orchestrator = new ProviderOrchestrator(
+            [openRouter],
+            new ProviderBenchmarkCache(null!, NullLogger<ProviderBenchmarkCache>.Instance),
+            new ProviderModelCache(NullLogger<ProviderModelCache>.Instance),
+            await Loaded(thinker, Model("a/chat:free", "text->text", 1000)),
+            new ModelCooldownCache(NullLogger<ModelCooldownCache>.Instance),
+            NullLogger<ProviderOrchestrator>.Instance);
+        List<ChatMessage> hi = [new() { Role = "user", Content = "hi" }];
+        var options = new ChatCompletionOptions { MaxTokens = 1400 };
+
+        var first = await orchestrator.ExecuteWithFallbackAsync(hi, options);
+        var second = await orchestrator.ExecuteWithFallbackAsync(hi, options);
+
+        Assert.Equal("hello", first.Choices[0].Message.Content);
+        Assert.True(second.Success);
+        Assert.Equal(["a/thinker:free", "a/chat:free", "a/chat:free"], openRouter.Called);
+        Assert.False(openRouter.Options[0]!.Reasoning!.Enabled);
+        Assert.Equal(1400, openRouter.Options[0]!.MaxTokens);
+        Assert.Null(options.Reasoning); // the caller's own options are not touched
+    }
+
+    [Fact]
+    public async Task OpenRouter_is_sent_the_reasoning_setting()
+    {
+        var handler = new RecordingHandler(HttpStatusCode.OK);
+
+        await new OpenRouterProvider(new HttpClient(handler), NullLogger<OpenRouterProvider>.Instance, await Loaded())
+            .CreateChatCompletionAsync("a/chat:free", [new ChatMessage { Role = "user", Content = "hi" }],
+                new ChatCompletionOptions { Reasoning = new ReasoningOptions { Enabled = false } });
+
+        using var body = JsonDocument.Parse(handler.Body!);
+        Assert.False(body.RootElement.GetProperty("reasoning").GetProperty("enabled").GetBoolean());
+    }
+
     private static void AssertRouterRequest(RecordingHandler handler)
     {
         Assert.Equal("https://router.huggingface.co/v1/chat/completions", handler.Url);
@@ -195,6 +278,8 @@ public class FreeLaneTests
     private sealed class FakeProvider : IAiProvider
     {
         public List<string> Called { get; } = [];
+        public List<ChatCompletionOptions?> Options { get; } = [];
+        public Func<string, ChatCompletionResult>? Answer { get; init; }
         public string Name => "openrouter";
         public string DisplayName => Name;
         public bool IsEnabled => true;
@@ -206,7 +291,8 @@ public class FreeLaneTests
             CancellationToken cancellationToken = default)
         {
             Called.Add(modelId);
-            return Task.FromResult(new ChatCompletionResult { Success = false, HttpStatusCode = 429 });
+            Options.Add(options);
+            return Task.FromResult(Answer?.Invoke(modelId) ?? new ChatCompletionResult { Success = false, HttpStatusCode = 429 });
         }
 
         public Task<ChatCompletionStream> StreamChatCompletionAsync(

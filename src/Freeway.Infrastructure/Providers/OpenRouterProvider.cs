@@ -152,7 +152,8 @@ public class OpenRouterProvider : BaseAiProvider, IModelFetcher
         TopP = options?.TopP,
         FrequencyPenalty = options?.FrequencyPenalty,
         PresencePenalty = options?.PresencePenalty,
-        Stop = options?.Stop
+        Stop = options?.Stop,
+        Reasoning = options?.Reasoning
     };
 
     private static void AddAttribution(HttpRequestMessage request)
@@ -245,6 +246,7 @@ public class OpenRouterProvider : BaseAiProvider, IModelFetcher
         public double? PresencePenalty { get; set; }
         public List<string>? Stop { get; set; }
         public bool Stream { get; set; }
+        public ReasoningOptions? Reasoning { get; set; }
     }
 
     private class OpenRouterMessage

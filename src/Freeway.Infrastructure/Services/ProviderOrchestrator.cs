@@ -40,7 +40,8 @@ public class ProviderOrchestrator : IProviderOrchestrator
         CancellationToken cancellationToken = default)
     {
         return RunAsync(
-            (provider, modelId) => provider.CreateChatCompletionAsync(modelId, messages, options, cancellationToken),
+            (provider, modelId, reasoning) => provider.CreateChatCompletionAsync(
+                modelId, messages, WithReasoning(options, reasoning), cancellationToken),
             result => result,
             failure => failure,
             cancellationToken);
@@ -56,7 +57,8 @@ public class ProviderOrchestrator : IProviderOrchestrator
         // up to that point. After it the caller has the answer underway, and there is
         // nothing left to fall back from.
         return RunAsync(
-            (provider, modelId) => provider.StreamChatCompletionAsync(modelId, messages, options, cancellationToken),
+            (provider, modelId, reasoning) => provider.StreamChatCompletionAsync(
+                modelId, messages, WithReasoning(options, reasoning), cancellationToken),
             stream => stream.Result,
             ChatCompletionStream.Failed,
             cancellationToken);
@@ -68,7 +70,7 @@ public class ProviderOrchestrator : IProviderOrchestrator
     /// whatever the caller expects back.
     /// </summary>
     private async Task<T> RunAsync<T>(
-        Func<IAiProvider, string, Task<T>> call,
+        Func<IAiProvider, string, ReasoningOptions?, Task<T>> call,
         Func<T, ChatCompletionResult> outcome,
         Func<ChatCompletionResult, T> fail,
         CancellationToken cancellationToken)
@@ -107,8 +109,9 @@ public class ProviderOrchestrator : IProviderOrchestrator
             }
 
             _logger.LogDebug("Using model {Model} for {Provider}", modelId, providerName);
-            var attempt = await TryProviderWithRetryAsync(provider, modelId, call, outcome, cancellationToken);
-            var result = outcome(attempt);
+            var attempt = await TryProviderWithRetryAsync(
+                provider, modelId, (p, m) => call(p, m, null), outcome, cancellationToken);
+            var result = RejectEmpty(outcome(attempt));
 
             if (result.Success)
             {
@@ -152,9 +155,10 @@ public class ProviderOrchestrator : IProviderOrchestrator
                     continue;
 
                 _logger.LogDebug("Trying OpenRouter free model {Model}", candidate.Id);
-                var attempt = await TryProviderWithRetryAsync(
-                    openRouter, candidate.Id, call, outcome, cancellationToken);
-                var result = outcome(attempt);
+
+                // One try each: another model is a better bet than the same one again.
+                var attempt = await call(openRouter, candidate.Id, candidate.LeastReasoning);
+                var result = RejectEmpty(outcome(attempt));
 
                 if (result.Success)
                 {
@@ -177,7 +181,11 @@ public class ProviderOrchestrator : IProviderOrchestrator
                 }
 
                 errors.Add($"openrouter/{candidate.Id}: {result.ErrorMessage}");
-                if (result.HttpStatusCode == 429)
+
+                // Rest a model that is limited, down, gone or answering with nothing, so the
+                // next request starts with one that works. Other 4xx are about the request.
+                if (result.HttpStatusCode is null or 402 or 403 or 404 or 429 or >= 500 &&
+                    !cancellationToken.IsCancellationRequested)
                     _cooldown.ParkFree(openRouter.Name, candidate.Id, result.RateLimit);
             }
         }
@@ -256,6 +264,38 @@ public class ProviderOrchestrator : IProviderOrchestrator
                && prompt == 0m
                && completion == 0m;
     }
+
+    /// <summary>
+    /// A finished reply with no text in it is a failure, so the next model gets a turn. An
+    /// open stream has no choices yet and is left alone.
+    /// </summary>
+    private static ChatCompletionResult RejectEmpty(ChatCompletionResult result)
+    {
+        if (result.Success && result.Choices.Count > 0 &&
+            string.IsNullOrWhiteSpace(result.Choices[0].Message.Content))
+        {
+            result.Success = false;
+            result.ErrorMessage = $"returned no text (finish_reason: {result.Choices[0].FinishReason ?? "none"})";
+        }
+
+        return result;
+    }
+
+    /// <summary>The caller's options with a model's own reasoning setting, unless they chose one.</summary>
+    private static ChatCompletionOptions? WithReasoning(ChatCompletionOptions? options, ReasoningOptions? reasoning) =>
+        reasoning is null || options?.Reasoning is { Effort: not null } or { MaxTokens: not null }
+            ? options
+            : new ChatCompletionOptions
+            {
+                Temperature = options?.Temperature,
+                MaxTokens = options?.MaxTokens,
+                TopP = options?.TopP,
+                FrequencyPenalty = options?.FrequencyPenalty,
+                PresencePenalty = options?.PresencePenalty,
+                Stop = options?.Stop,
+                Stream = options?.Stream ?? false,
+                Reasoning = reasoning
+            };
 
     private async Task<T> TryProviderWithRetryAsync<T>(
         IAiProvider provider,

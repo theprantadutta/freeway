@@ -44,6 +44,16 @@ public class OpenRouterModel
     /// does not say, which is treated as "a normal chat model".
     /// </summary>
     public List<string>? SupportedParameters { get; set; }
+
+    /// <summary>How the model thinks before answering. Null when it does not, or the catalog does not say.</summary>
+    public OpenRouterReasoning? Reasoning { get; set; }
+}
+
+public class OpenRouterReasoning
+{
+    /// <summary>The model refuses a request that turns its thinking off.</summary>
+    public bool Mandatory { get; set; }
+    public List<string>? SupportedEfforts { get; set; }
 }
 
 public class OpenRouterPricing

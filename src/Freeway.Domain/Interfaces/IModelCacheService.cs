@@ -69,5 +69,11 @@ public class CachedModel
     /// </summary>
     public bool IsGeneralChat { get; set; } = true;
 
+    /// <summary>
+    /// For a free model, the setting that makes it think as little as it allows. Null when
+    /// it has none.
+    /// </summary>
+    public ReasoningOptions? LeastReasoning { get; set; }
+
     public CachedModel Clone() => (CachedModel)MemberwiseClone();
 }
