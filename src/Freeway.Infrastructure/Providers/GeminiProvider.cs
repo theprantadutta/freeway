@@ -68,15 +68,11 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
                     RateLimitHints.Read(response, responseContent));
             }
 
-            var geminiResponse = JsonSerializer.Deserialize<GeminiResponse>(responseContent, JsonOptions);
-
-            if (geminiResponse?.Candidates == null || geminiResponse.Candidates.Count == 0)
+            var result = UpstreamStream.NewResult(Name, model);
+            if (ParseResponse(responseContent, result) is not { } reply)
             {
                 return CreateErrorResult("No response from Gemini", (int)stopwatch.ElapsedMilliseconds);
             }
-
-            var candidate = geminiResponse.Candidates[0];
-            var content = candidate.Content?.Parts?.FirstOrDefault()?.Text ?? "";
 
             return CreateSuccessResult(
                 id: $"gemini-{Guid.NewGuid():N}",
@@ -86,18 +82,13 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
                     new()
                     {
                         Index = 0,
-                        Message = new ChatMessage { Role = "assistant", Content = content },
-                        FinishReason = MapFinishReason(candidate.FinishReason)
+                        Message = new ChatMessage { Role = "assistant", Content = reply.Content ?? "" },
+                        FinishReason = reply.FinishReason
                     }
                 },
-                usage: new ChatCompletionUsage
-                {
-                    PromptTokens = geminiResponse.UsageMetadata?.PromptTokenCount ?? 0,
-                    CompletionTokens = geminiResponse.UsageMetadata?.CandidatesTokenCount ?? 0,
-                    TotalTokens = geminiResponse.UsageMetadata?.TotalTokenCount ?? 0
-                },
+                usage: result.Usage,
                 responseTimeMs: (int)stopwatch.ElapsedMilliseconds,
-                finishReason: MapFinishReason(candidate.FinishReason));
+                finishReason: reply.FinishReason);
         }
         catch (OperationCanceledException)
         {
@@ -195,7 +186,7 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
 
         await foreach (var data in UpstreamStream.ReadSseDataAsync(response, idle, idleTimeout, idle.Token))
         {
-            var delta = ParseStreamEvent(data, result);
+            var delta = ParseResponse(data, result);
             if (delta is not null)
             {
                 yield return delta;
@@ -203,7 +194,12 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
         }
     }
 
-    private static ChatCompletionDelta? ParseStreamEvent(string data, ChatCompletionResult result)
+    /// <summary>
+    /// Reads one GenerateContentResponse: a whole reply, or one event of a stream. Gemini
+    /// may split the text over several parts either way, so all of them are joined; taking
+    /// only the first cut replies off mid-sentence.
+    /// </summary>
+    private static ChatCompletionDelta? ParseResponse(string data, ChatCompletionResult result)
     {
         using var document = JsonDocument.Parse(data);
         var root = document.RootElement;
@@ -212,7 +208,7 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
         {
             var message = error.TryGetProperty("message", out var m) ? m.GetString() : error.GetRawText();
             int? code = error.TryGetProperty("code", out var c) && c.TryGetInt32(out var n) ? n : null;
-            throw new ChatCompletionStreamException($"Gemini stream error: {message}", code);
+            throw new ChatCompletionStreamException($"Gemini error: {message}", code);
         }
 
         // Each event carries the running totals, so the last one wins.
@@ -381,24 +377,5 @@ public class GeminiProvider : BaseAiProvider, IModelFetcher
         public int? MaxOutputTokens { get; set; }
         public double? TopP { get; set; }
         public List<string>? StopSequences { get; set; }
-    }
-
-    private class GeminiResponse
-    {
-        public List<GeminiCandidate>? Candidates { get; set; }
-        public GeminiUsageMetadata? UsageMetadata { get; set; }
-    }
-
-    private class GeminiCandidate
-    {
-        public GeminiContent? Content { get; set; }
-        public string? FinishReason { get; set; }
-    }
-
-    private class GeminiUsageMetadata
-    {
-        public int PromptTokenCount { get; set; }
-        public int CandidatesTokenCount { get; set; }
-        public int TotalTokenCount { get; set; }
     }
 }
