@@ -1482,7 +1482,7 @@ curl -X POST https://freeway.pranta.dev/admin/notifications/weekly-report/send  
 Background job monitoring is available at `/hangfire` (requires basic auth with `HANGFIRE_USERNAME` and `HANGFIRE_PASSWORD`).
 
 Recurring jobs:
-- **refresh-models**: Daily at midnight UTC - fetches models from all providers
+- **refresh-models**: Hourly - re-reads OpenRouter's catalog and replaces a selected model that is gone
 - **refresh-project-cache**: Daily at 1 AM UTC - reloads project cache from database
 - **weekly-usage-report**: Monday 03:00 UTC - emails the previous week's usage
 - **spend-alerts**: Hourly - checks spend thresholds and OpenRouter credit
@@ -1528,7 +1528,7 @@ To customize domains, edit the Traefik labels in `compose.yml`.
      which would otherwise sort them to the front of a cheapest-first list
 
 4. **Background jobs**:
-   - Hangfire runs daily refresh at midnight UTC
+   - Hangfire refreshes the OpenRouter catalog every hour
    - Updates model list from all providers
    - Refreshes project cache from database
 

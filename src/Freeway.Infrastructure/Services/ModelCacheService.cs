@@ -273,7 +273,14 @@ public class ModelCacheService : IModelCacheService
                 if (_selectedFreeModel == null ||
                     !freeModels.Any(m => m.Id == _selectedFreeModel.Id && m.IsGeneralChat))
                 {
+                    var previous = _selectedFreeModel?.Id;
                     _selectedFreeModel = freeModels.FirstOrDefault(m => m.IsGeneralChat);
+                    if (previous != null)
+                    {
+                        _logger.LogWarning("Free model {Previous} is no longer usable; replaced by {ModelId}",
+                            previous, _selectedFreeModel?.Id ?? "nothing");
+                    }
+
                     if (_selectedFreeModel != null)
                     {
                         _logger.LogInformation("Auto-selected best free model: {ModelId} (context: {Context})",
@@ -438,14 +445,20 @@ public class ModelCacheService : IModelCacheService
     /// The extra rules for the free lane, where the model is picked for the caller. Besides
     /// text-only output it rules out tool-callers, which fail any request without tools and
     /// give themselves away by taking neither temperature nor top_p, and "~vendor/latest"
-    /// ids, which are second names for a model already listed.
+    /// ids, which are second names for a model already listed, and a model on its last day.
     /// </summary>
     private static bool IsFreeLaneChat(OpenRouterModel model) =>
         AnswersInTextOnly(model) &&
         !model.Id.StartsWith('~') &&
+        !IsAboutToExpire(model) &&
         (model.SupportedParameters is not { } parameters ||
          parameters.Any(p => p.Equals("temperature", StringComparison.OrdinalIgnoreCase) ||
                              p.Equals("top_p", StringComparison.OrdinalIgnoreCase)));
+
+    private static bool IsAboutToExpire(OpenRouterModel model) =>
+        DateTime.TryParse(model.ExpirationDate, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var ends) &&
+        ends <= DateTime.UtcNow.AddDays(1);
 
     /// <summary>
     /// Off where the model allows it, otherwise its lowest effort. Left to themselves the

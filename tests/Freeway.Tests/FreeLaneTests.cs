@@ -145,6 +145,60 @@ public class FreeLaneTests
         Assert.Single(cache.GetFreeModels(), m => m.IsGeneralChat);
     }
 
+    [Fact]
+    public async Task A_free_model_that_is_withdrawn_is_replaced_on_refresh()
+    {
+        var source = new FakeOpenRouter
+        {
+            Models = [Model("a/leaving:free", "text->text", 2000), Model("a/staying:free", "text->text", 1000)]
+        };
+        var cache = new ModelCacheService(source, NullLogger<ModelCacheService>.Instance);
+        await cache.RefreshModelsAsync();
+        Assert.Equal("a/leaving:free", cache.GetSelectedFreeModel()?.Id);
+
+        source.Models = [Model("a/staying:free", "text->text", 1000)];
+        await cache.RefreshModelsAsync();
+
+        Assert.Equal("a/staying:free", cache.GetSelectedFreeModel()?.Id);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(10, true)]
+    public async Task A_free_model_on_its_last_day_is_not_picked(int daysLeft, bool picked)
+    {
+        var model = Model("a/chat:free", "text->text", 1000);
+        model.ExpirationDate = DateTime.UtcNow.AddDays(daysLeft).ToString("yyyy-MM-dd");
+
+        Assert.Equal(picked, (await Loaded(model)).GetSelectedFreeModel() is not null);
+    }
+
+    [Fact]
+    public async Task A_model_withdrawn_between_refreshes_costs_one_failed_try_not_the_chat()
+    {
+        var openRouter = new FakeProvider
+        {
+            Answer = id => id == "a/gone:free"
+                ? new ChatCompletionResult { Success = false, HttpStatusCode = 404 }
+                : new ChatCompletionResult
+                {
+                    Choices = [new ChatCompletionChoice { Message = new ChatMessage { Role = "assistant", Content = "hello" } }]
+                }
+        };
+        var orchestrator = new ProviderOrchestrator(
+            [openRouter],
+            new ProviderBenchmarkCache(null!, NullLogger<ProviderBenchmarkCache>.Instance),
+            new ProviderModelCache(NullLogger<ProviderModelCache>.Instance),
+            await Loaded(Model("a/gone:free", "text->text", 2000), Model("a/chat:free", "text->text", 1000)),
+            new ModelCooldownCache(NullLogger<ModelCooldownCache>.Instance),
+            NullLogger<ProviderOrchestrator>.Instance);
+        List<ChatMessage> hi = [new() { Role = "user", Content = "hi" }];
+
+        Assert.True((await orchestrator.ExecuteWithFallbackAsync(hi)).Success);
+        Assert.True((await orchestrator.ExecuteWithFallbackAsync(hi)).Success);
+        Assert.Equal(["a/gone:free", "a/chat:free", "a/chat:free"], openRouter.Called);
+    }
+
     [Theory]
     [InlineData(false, null, false, null)]
     [InlineData(true, "max,high,low", null, "low")]

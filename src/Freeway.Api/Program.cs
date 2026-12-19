@@ -206,7 +206,7 @@ try
     RecurringJob.AddOrUpdate<IBackgroundJobService>(
         "refresh-models",
         service => service.RefreshModelsAsync(),
-        Cron.Daily(0, 0)); // Daily at midnight UTC
+        Cron.Hourly()); // Free models come and go within days, so once a day is too slow
 
     RecurringJob.AddOrUpdate<IBackgroundJobService>(
         "refresh-project-cache",

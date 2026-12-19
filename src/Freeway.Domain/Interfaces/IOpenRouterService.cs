@@ -47,6 +47,9 @@ public class OpenRouterModel
 
     /// <summary>How the model thinks before answering. Null when it does not, or the catalog does not say.</summary>
     public OpenRouterReasoning? Reasoning { get; set; }
+
+    /// <summary>The day the model is withdrawn, as "2026-12-24". Usually null, even for models that do go.</summary>
+    public string? ExpirationDate { get; set; }
 }
 
 public class OpenRouterReasoning
